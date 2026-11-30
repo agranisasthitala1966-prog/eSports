@@ -3,11 +3,42 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
+if (typeof window !== 'undefined') {
+  const win = window as unknown as {
+    __esportsDeferredInstallPrompt?: Event | null;
+    __esportsAppInstalled?: boolean;
+  };
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    win.__esportsDeferredInstallPrompt = e;
+    window.dispatchEvent(new CustomEvent('esports:pwa-installable'));
+  });
+  window.addEventListener('appinstalled', () => {
+    win.__esportsDeferredInstallPrompt = null;
+    win.__esportsAppInstalled = true;
+    window.dispatchEvent(new CustomEvent('esports:pwa-installed'));
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
   </StrictMode>,
 );
+
+if (typeof document !== 'undefined') {
+  const dismissBootSplash = () => {
+    const splash = document.getElementById('esports-boot-shell');
+    if (!splash) return;
+    splash.classList.add('esports-splash-hiding');
+    window.setTimeout(() => {
+      splash.remove();
+    }, 360);
+  };
+  window.requestAnimationFrame(() => {
+    window.setTimeout(dismissBootSplash, 900);
+  });
+}
 
 const APP_VERSION_STORAGE_KEY = 'esports_app_version_v2';
 const APP_VERSION_RELOAD_KEY = 'esports_app_version_reloaded_v2';
@@ -124,7 +155,7 @@ if (typeof window !== 'undefined') {
 
       const registerAndSyncSw = () => {
         navigator.serviceWorker
-          .register('/sw.js', { updateViaCache: 'none' })
+          .register('/sw.js', { scope: '/', updateViaCache: 'none' })
           .then((reg) => {
             if (reg.waiting) {
               reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -152,11 +183,7 @@ if (typeof window !== 'undefined') {
           .catch(() => {});
       };
 
-      if (document.readyState === 'complete') {
-        registerAndSyncSw();
-      } else {
-        window.addEventListener('load', registerAndSyncSw);
-      }
+      registerAndSyncSw();
     }
   }
 

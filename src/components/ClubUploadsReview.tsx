@@ -1036,8 +1036,9 @@ export const ClubUploadsReview: React.FC<ClubUploadsReviewProps> = ({
             <button
               type="button"
               onClick={onNavigateToCandidates}
-              className="p-2 sm:p-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 hover:text-blue-700 rounded-xl border border-slate-200 transition-all cursor-pointer shadow-2xs"
+              className="p-2 sm:p-2.5 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-xl border border-blue-600 transition-all cursor-pointer shadow-xs"
               title={`View All Candidates Registry (${serverCandidates.length} enrolled)`}
+              aria-label={`View All Candidates Registry (${serverCandidates.length} enrolled)`}
             >
               <Users className="w-4 h-4" />
             </button>

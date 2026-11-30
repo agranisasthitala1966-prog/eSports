@@ -149,6 +149,56 @@ export const Reports: React.FC<ReportsProps> = ({
     return [...candidates].sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
   }, [candidates]);
 
+  const { minChestNo, maxChestNo } = useMemo(() => {
+    if (chestWiseCandidates.length === 0) {
+      return { minChestNo: '', maxChestNo: '' };
+    }
+    const validNos = chestWiseCandidates
+      .map((c) => Number(c.chestNo))
+      .filter((n) => !Number.isNaN(n) && n > 0);
+    if (validNos.length === 0) {
+      return {
+        minChestNo: String(Number(chestWiseCandidates[0].chestNo) || 0),
+        maxChestNo: String(Number(chestWiseCandidates[chestWiseCandidates.length - 1].chestNo) || 0),
+      };
+    }
+    return {
+      minChestNo: String(validNos[0]),
+      maxChestNo: String(validNos[validNos.length - 1]),
+    };
+  }, [chestWiseCandidates]);
+
+  const [chestFromInput, setChestFromInput] = useState<string>('');
+  const [chestToInput, setChestToInput] = useState<string>('');
+  const [isCustomChestRange, setIsCustomChestRange] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isCustomChestRange) {
+      setChestFromInput(minChestNo);
+      setChestToInput(maxChestNo);
+    }
+  }, [minChestNo, maxChestNo, isCustomChestRange]);
+
+  const handleResetChestRange = () => {
+    setIsCustomChestRange(false);
+    setChestFromInput(minChestNo);
+    setChestToInput(maxChestNo);
+  };
+
+  const rangedChestWiseCandidates = useMemo(() => {
+    const fromTrim = chestFromInput.trim();
+    const toTrim = chestToInput.trim();
+    const fromNum = fromTrim !== '' ? Number(fromTrim) : null;
+    const toNum = toTrim !== '' ? Number(toTrim) : null;
+
+    return chestWiseCandidates.filter((c) => {
+      const ch = Number(c.chestNo) || 0;
+      if (fromNum !== null && !Number.isNaN(fromNum) && ch < fromNum) return false;
+      if (toNum !== null && !Number.isNaN(toNum) && ch > toNum) return false;
+      return true;
+    });
+  }, [chestWiseCandidates, chestFromInput, chestToInput]);
+
   // Grouped candidates by club name
   const clubGroupedCandidates = useMemo(() => {
     const groups: Record<string, Candidate[]> = {};
@@ -183,15 +233,16 @@ export const Reports: React.FC<ReportsProps> = ({
     return Object.keys(clubGroupedCandidates).filter(name => name === selectedClubFilter);
   }, [clubGroupedCandidates, selectedClubFilter]);
 
-  // Events that have heats configured or candidates enrolled
+  // Events that require a Hit stage (hit required=yes) and have heats configured or candidates enrolled
   const eventsWithHeats = useMemo(() => {
+    const hitRequiredEvents = events.filter(e => isEventHitRequired(e));
     const relevantNos = new Set<number>();
     heats.forEach(h => relevantNos.add(Number(h.eventNo)));
     candidates.forEach(c => {
       (c.selectedEvents || []).forEach(no => relevantNos.add(Number(no)));
     });
-    if (relevantNos.size === 0) return events;
-    return events.filter(e => relevantNos.has(Number(e.Evt_No)));
+    if (relevantNos.size === 0) return hitRequiredEvents;
+    return hitRequiredEvents.filter(e => relevantNos.has(Number(e.Evt_No)));
   }, [events, heats, candidates]);
 
   // Events that have finalists configured (for requiredHit=Yes events, must have prepared final list; for requiredHit=No, candidates enrolled or prepared finals)
@@ -448,6 +499,12 @@ export const Reports: React.FC<ReportsProps> = ({
       return;
     }
 
+    if (reportType === 'chest' && rangedChestWiseCandidates.length === 0) {
+      setDirectPrintStatus({ message: 'No candidates match the selected chest number range.', type: 'error' });
+      setTimeout(() => setDirectPrintStatus(null), 4000);
+      return;
+    }
+
     const isClubEchoOn = settings?.clientResponseEnabled !== false;
     if (isClubEchoOn) {
       if (reportType === 'hit') {
@@ -495,16 +552,16 @@ export const Reports: React.FC<ReportsProps> = ({
       return;
     }
 
+    if (reportType === 'chest' && rangedChestWiseCandidates.length === 0) {
+      setDirectPrintStatus({ message: 'No candidate records match the selected chest number range.', type: 'error' });
+      setTimeout(() => setDirectPrintStatus(null), 4000);
+      return;
+    }
+
     const currentYear = new Date().getFullYear();
 
     // Name List in Normal (A4) mode: share as pure A4 PDF file
     if (reportType === 'chest' && paperFormat === 'a4') {
-      if (chestWiseCandidates.length === 0) {
-        setDirectPrintStatus({ message: 'No candidate records available to share.', type: 'error' });
-        setTimeout(() => setDirectPrintStatus(null), 4000);
-        return;
-      }
-
       const fileName = buildServerReportFileName('chest', { year: currentYear, extension: 'pdf' });
       const docTitle = `Name List - ${currentYear}`;
       setIsSharingWhatsApp(true);
@@ -512,7 +569,7 @@ export const Reports: React.FC<ReportsProps> = ({
 
       try {
         const pdfBlob = await generateNameListA4PdfBlob({
-          candidates: chestWiseCandidates,
+          candidates: rangedChestWiseCandidates,
           settings,
           clubs,
         });
@@ -718,16 +775,18 @@ export const Reports: React.FC<ReportsProps> = ({
             <button
               type="button"
               id="btn-execute-report-print"
-              disabled={isPrintingDirect || isFilterRequiredAndMissing}
+              disabled={isPrintingDirect || isFilterRequiredAndMissing || (reportType === 'chest' && rangedChestWiseCandidates.length === 0)}
               onClick={handlePrint}
               className={`p-2 rounded-lg text-xs font-bold flex items-center justify-center transition-all shadow-xs active:scale-98 cursor-pointer ${
                 paperFormat === 'thermal'
                   ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                   : 'bg-blue-600 hover:bg-blue-700 text-white'
-              } ${isPrintingDirect ? 'opacity-60 cursor-wait' : isFilterRequiredAndMissing ? 'opacity-40 cursor-not-allowed' : ''}`}
+              } ${isPrintingDirect ? 'opacity-60 cursor-wait' : (isFilterRequiredAndMissing || (reportType === 'chest' && rangedChestWiseCandidates.length === 0)) ? 'opacity-40 cursor-not-allowed' : ''}`}
               title={
                 isFilterRequiredAndMissing
                   ? 'Select a club or event first before printing'
+                  : reportType === 'chest' && rangedChestWiseCandidates.length === 0
+                  ? 'No candidates match the selected chest number range'
                   : isPrintingDirect 
                   ? 'Sending directly to thermal printer...'
                   : `Print Report (${paperFormat === 'thermal' ? '58mm Thermal' : 'A4 Normal'})`
@@ -745,14 +804,16 @@ export const Reports: React.FC<ReportsProps> = ({
             <button
               type="button"
               id="btn-reports-whatsapp-share"
-              disabled={isSharingWhatsApp || isFilterRequiredAndMissing}
+              disabled={isSharingWhatsApp || isFilterRequiredAndMissing || (reportType === 'chest' && rangedChestWiseCandidates.length === 0)}
               onClick={handleShareWhatsApp}
               className={`p-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all flex items-center justify-center shrink-0 shadow-2xs active:scale-98 cursor-pointer ${
-                isSharingWhatsApp ? 'opacity-60 cursor-wait' : isFilterRequiredAndMissing ? 'opacity-40 cursor-not-allowed' : ''
+                isSharingWhatsApp ? 'opacity-60 cursor-wait' : (isFilterRequiredAndMissing || (reportType === 'chest' && rangedChestWiseCandidates.length === 0)) ? 'opacity-40 cursor-not-allowed' : ''
               }`}
               title={
                 isFilterRequiredAndMissing
                   ? 'Select a club or event first before sharing'
+                  : reportType === 'chest' && rangedChestWiseCandidates.length === 0
+                  ? 'No candidates match the selected chest number range'
                   : reportType === 'chest'
                   ? paperFormat === 'a4'
                     ? 'Share Name List A4 Report (PDF)'
@@ -870,7 +931,7 @@ export const Reports: React.FC<ReportsProps> = ({
             <span className={`ml-1 px-1.5 py-0.5 rounded-full text-[10px] shrink-0 font-bold ${
               reportType === 'hit' ? 'bg-white/20 text-white' : 'bg-black/10 text-slate-800'
             }`}>
-              {heats.length}
+              {eventsWithHeats.length}
             </span>
           </button>
 
@@ -945,9 +1006,74 @@ export const Reports: React.FC<ReportsProps> = ({
         </div>
 
         {/* ================= SECONDARY FILTERS & OPTIONS: Mobile-friendly Full Width Justified Alignment ================= */}
-        {(reportType === 'club' || reportType === 'hit' || reportType === 'final' || reportType === 'ranking') && (
+        {(reportType === 'chest' || reportType === 'club' || reportType === 'hit' || reportType === 'final' || reportType === 'ranking') && (
           <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 w-full text-xs">
             
+            {/* Sub-option 0: Candidate List Chest No. Range filter */}
+            {reportType === 'chest' && (
+              <div className="flex flex-col gap-1.5 w-full">
+                {/* Line 1: "Chest No. Range:" on Left | Reset & "Showing X of Y" on Right */}
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <label className="font-bold text-slate-700 uppercase tracking-wider text-[11px] flex items-center gap-1.5 shrink-0">
+                    <Users className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Chest No. Range:</span>
+                  </label>
+                  <div className="flex items-center gap-2 ml-auto shrink-0">
+                    {(isCustomChestRange && (chestFromInput !== minChestNo || chestToInput !== maxChestNo)) && (
+                      <button
+                        type="button"
+                        onClick={handleResetChestRange}
+                        className="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-[10px] transition-colors cursor-pointer"
+                        title="Reset to full chest number range"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">
+                      Showing{' '}
+                      <span className={rangedChestWiseCandidates.length === 0 ? 'text-rose-600' : 'text-blue-700'}>
+                        {rangedChestWiseCandidates.length}
+                      </span>{' '}
+                      of {chestWiseCandidates.length}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Line 2: 2 Text Boxes Justify-Aligned with Above Line */}
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={minChestNo || undefined}
+                    max={maxChestNo || undefined}
+                    value={chestFromInput}
+                    onChange={(e) => {
+                      setIsCustomChestRange(true);
+                      setChestFromInput(e.target.value);
+                    }}
+                    placeholder={minChestNo || 'From'}
+                    aria-label="Starting Chest Number"
+                    className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-bold text-slate-800 text-xs text-center focus:ring-2 focus:ring-blue-500 focus:outline-none shadow-2xs"
+                  />
+                  <span className="text-slate-500 font-semibold text-[11px] shrink-0 px-1">to</span>
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={minChestNo || undefined}
+                    max={maxChestNo || undefined}
+                    value={chestToInput}
+                    onChange={(e) => {
+                      setIsCustomChestRange(true);
+                      setChestToInput(e.target.value);
+                    }}
+                    placeholder={maxChestNo || 'To'}
+                    aria-label="Ending Chest Number"
+                    className="flex-1 min-w-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1 font-bold text-slate-800 text-xs text-center focus:ring-2 focus:ring-blue-500 focus:outline-none shadow-2xs"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Sub-option 1: Club Wise filter */}
             {reportType === 'club' && (
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 w-full">
@@ -987,12 +1113,18 @@ export const Reports: React.FC<ReportsProps> = ({
                   className="w-full sm:w-auto sm:flex-1 sm:max-w-md bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800 text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none shadow-2xs"
                 >
                   <option value="">-- Select an Event --</option>
-                  <option value="all">★ All Events with Scheduled Heats</option>
-                  {eventsWithHeats.map((ev) => (
-                    <option key={ev.Evt_No} value={String(ev.Evt_No)}>
-                      Event #{ev.Evt_No}: {ev.Evt_Name} ({ev.Gender} - {ev.Height})
-                    </option>
-                  ))}
+                  {eventsWithHeats.length > 0 ? (
+                    <>
+                      <option value="all">★ All Events with Scheduled Heats ({eventsWithHeats.length})</option>
+                      {eventsWithHeats.map((ev) => (
+                        <option key={ev.Evt_No} value={String(ev.Evt_No)}>
+                          Event #{ev.Evt_No}: {ev.Evt_Name} ({ev.Gender} - {ev.Height})
+                        </option>
+                      ))}
+                    </>
+                  ) : (
+                    <option value="" disabled>No Hit-Required Events Available</option>
+                  )}
                 </select>
               </div>
             )}
@@ -1260,15 +1392,15 @@ export const Reports: React.FC<ReportsProps> = ({
 
   // 1. Thermal Candidate List (Chest no. wise)
   function renderThermalCandidateList() {
-    const totalFees = chestWiseCandidates.reduce((s, c) => s + (Number(c.totalFees) || 0), 0);
-    const totalPaid = chestWiseCandidates.reduce((s, c) => {
+    const totalFees = rangedChestWiseCandidates.reduce((s, c) => s + (Number(c.totalFees) || 0), 0);
+    const totalPaid = rangedChestWiseCandidates.reduce((s, c) => {
       const st = (c.feeStatus || 'Paid').toUpperCase();
       if (!st.includes('UNPAID') && !st.includes('DUE') && !st.includes('EXEMPT') && !st.includes('FREE')) {
         return s + (Number(c.totalFees) || 0);
       }
       return s;
     }, 0);
-    const totalDue = chestWiseCandidates.reduce((s, c) => {
+    const totalDue = rangedChestWiseCandidates.reduce((s, c) => {
       const st = (c.feeStatus || 'Paid').toUpperCase();
       if (st.includes('UNPAID') || st.includes('DUE')) {
         return s + (Number(c.totalFees) || 0);
@@ -1294,27 +1426,33 @@ export const Reports: React.FC<ReportsProps> = ({
         <div className="w-full border-b border-black mb-1"></div>
 
         <div className="space-y-0 text-black">
-          {chestWiseCandidates.map((c, idx) => {
-            const clubText = c.club ? `(${c.club})` : '';
-            const evtsText = (c.selectedEvents || []).map(Number).sort((a,b)=>a-b).join(',');
-            return (
-              <div key={c.id || c.chestNo}>
-                <div className="flex items-start py-0.5 leading-tight">
-                  <span className="w-[2.4em] pr-0.5 text-left font-normal shrink-0">{idx + 1}</span>
-                  <span className="w-[2.3em] text-left font-normal shrink-0 thermal-chest-no">{c.chestNo}</span>
-                  <div className="flex-1 min-w-0 text-left pl-0.5">
-                    <ThermalTwoLineRecord
-                      text={`${c.name} ${clubText}`.trim()}
-                      rightText={evtsText}
-                      rightClassName="max-w-[26%] !pl-1 thermal-record-clamp-2 thermal-evts-col font-normal"
-                      deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
-                    />
+          {rangedChestWiseCandidates.length === 0 ? (
+            <div className="py-3 text-center text-black/70 font-normal">
+              No candidates in chest range.
+            </div>
+          ) : (
+            rangedChestWiseCandidates.map((c, idx) => {
+              const clubText = c.club ? `(${c.club})` : '';
+              const evtsText = (c.selectedEvents || []).map(Number).sort((a,b)=>a-b).join(',');
+              return (
+                <div key={c.id || c.chestNo}>
+                  <div className="flex items-start py-0.5 leading-tight">
+                    <span className="w-[2.4em] pr-0.5 text-left font-normal shrink-0">{idx + 1}</span>
+                    <span className="w-[2.3em] text-left font-normal shrink-0 thermal-chest-no">{c.chestNo}</span>
+                    <div className="flex-1 min-w-0 text-left pl-0.5">
+                      <ThermalTwoLineRecord
+                        text={`${c.name} ${clubText}`.trim()}
+                        rightText={evtsText}
+                        rightClassName="max-w-[32%] !pl-1 thermal-record-clamp-2 thermal-evts-col font-normal"
+                        deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
+                      />
+                    </div>
                   </div>
+                  <div className="w-full border-b border-dotted border-black/80"></div>
                 </div>
-                <div className="w-full border-b border-dotted border-black/80"></div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         {/* Total Summary */}
@@ -1413,9 +1551,9 @@ export const Reports: React.FC<ReportsProps> = ({
 
   // 3. Thermal Hit List
   function renderThermalHitList() {
-    const eventsToRender = selectedHitEvtNo === 'all' 
-      ? (eventsWithHeats.length > 0 ? eventsWithHeats : events.filter(e => candidates.some(c => (c.selectedEvents || []).map(Number).includes(Number(e.Evt_No)))))
-      : events.filter(e => String(e.Evt_No) === selectedHitEvtNo);
+    const eventsToRender = selectedHitEvtNo === 'all'
+      ? eventsWithHeats
+      : events.filter(e => String(e.Evt_No) === selectedHitEvtNo && isEventHitRequired(e));
 
     if (eventsToRender.length === 0) {
       return (
@@ -1435,10 +1573,16 @@ export const Reports: React.FC<ReportsProps> = ({
             .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
 
           const continuousHitParticipants = evtHeats.length > 0
-            ? evtHeats
-                .slice()
-                .sort((a, b) => (a.heatNumber || 0) - (b.heatNumber || 0))
-                .flatMap((heat) => heat.participants || [])
+            ? Array.from(
+                evtHeats
+                  .flatMap((heat) => heat.participants || [])
+                  .reduce((map, p) => {
+                    const ch = Number(p.chestNo);
+                    if (ch && !map.has(ch)) map.set(ch, p);
+                    return map;
+                  }, new Map<number, any>())
+                  .values()
+              ).sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
             : enrolled.map((p) => ({
                 chestNo: p.chestNo,
                 candidateName: p.name,
@@ -1521,7 +1665,7 @@ export const Reports: React.FC<ReportsProps> = ({
           const isHitRequired = evt.requiredHit !== false && String(evt.requiredHit).toLowerCase() !== 'no';
 
           const finalistsList = directFinalists.length > 0
-            ? directFinalists
+            ? [...directFinalists].sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
             : (!isHitRequired
                 ? candidates
                     .filter(c => (c.selectedEvents || []).map(Number).includes(Number(evt.Evt_No)))
@@ -1901,33 +2045,41 @@ export const Reports: React.FC<ReportsProps> = ({
             </tr>
           </thead>
           <tbody>
-            {chestWiseCandidates.map((cand, idx) => {
-              const isDue = (cand.feeStatus || '').toUpperCase().includes('DUE') || (cand.feeStatus || '').toUpperCase().includes('UNPAID');
-              const eventsStr = (cand.selectedEvents || []).map(Number).sort((a, b) => a - b).join(',');
-              const clubStr = cand.club ? `(${cand.club})` : '';
-              const amountStr = `₹ ${Number(cand.totalFees || 0).toFixed(2)} (${isDue ? 'D' : 'P'})`;
+            {rangedChestWiseCandidates.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="py-8 px-3 text-center text-sm text-gray-500 font-sans">
+                  No candidates found in chest number range ({chestFromInput || '—'} to {chestToInput || '—'}).
+                </td>
+              </tr>
+            ) : (
+              rangedChestWiseCandidates.map((cand, idx) => {
+                const isDue = (cand.feeStatus || '').toUpperCase().includes('DUE') || (cand.feeStatus || '').toUpperCase().includes('UNPAID');
+                const eventsStr = (cand.selectedEvents || []).map(Number).sort((a, b) => a - b).join(',');
+                const clubStr = cand.club ? `(${cand.club})` : '';
+                const amountStr = `₹ ${Number(cand.totalFees || 0).toFixed(2)} (${isDue ? 'D' : 'P'})`;
 
-              return (
-                <tr key={cand.id || cand.chestNo} className="border-b border-gray-200 text-sm text-black">
-                  <td className="py-0.5 px-2 text-center font-normal text-black w-12 leading-tight">
-                    {idx + 1}
-                  </td>
-                  <td className="py-0.5 px-3 text-center font-bold text-black w-16 leading-tight">
-                    {cand.chestNo}
-                  </td>
-                  <td className="py-0.5 px-3 text-left font-normal text-black leading-tight">
-                    <span className="uppercase font-normal">{cand.name}</span>
-                    {clubStr && <span className="ml-2 font-normal"> {clubStr}</span>}
-                  </td>
-                  <td className="py-0.5 px-3 text-left font-normal text-black w-32 leading-tight">
-                    {eventsStr || '—'}
-                  </td>
-                  <td className="py-0.5 px-3 text-left font-normal text-black w-36 whitespace-nowrap leading-tight">
-                    {amountStr}
-                  </td>
-                </tr>
-              );
-            })}
+                return (
+                  <tr key={cand.id || cand.chestNo} className="border-b border-gray-200 text-sm text-black">
+                    <td className="py-0.5 px-2 text-center font-normal text-black w-12 leading-tight">
+                      {idx + 1}
+                    </td>
+                    <td className="py-0.5 px-3 text-center font-bold text-black w-16 leading-tight">
+                      {cand.chestNo}
+                    </td>
+                    <td className="py-0.5 px-3 text-left font-normal text-black leading-tight">
+                      <span className="uppercase font-normal">{cand.name}</span>
+                      {clubStr && <span className="ml-2 font-normal"> {clubStr}</span>}
+                    </td>
+                    <td className="py-0.5 px-3 text-left font-normal text-black w-32 leading-tight">
+                      {eventsStr || '—'}
+                    </td>
+                    <td className="py-0.5 px-3 text-left font-normal text-black w-36 whitespace-nowrap leading-tight">
+                      {amountStr}
+                    </td>
+                  </tr>
+                );
+              })
+            )}
           </tbody>
         </table>
       </div>
@@ -2048,8 +2200,8 @@ export const Reports: React.FC<ReportsProps> = ({
   // 3. Plain A4 Hit List (Field Recording Sheet as per HitListA4Reports.jpg)
   function renderA4HitList() {
     const eventsToRender = selectedHitEvtNo === 'all'
-      ? (eventsWithHeats.length > 0 ? eventsWithHeats : events.filter(e => candidates.some(c => (c.selectedEvents || []).map(Number).includes(Number(e.Evt_No)))))
-      : events.filter(e => String(e.Evt_No) === selectedHitEvtNo);
+      ? eventsWithHeats
+      : events.filter(e => String(e.Evt_No) === selectedHitEvtNo && isEventHitRequired(e));
 
     if (eventsToRender.length === 0) {
       return (
@@ -2124,10 +2276,16 @@ export const Reports: React.FC<ReportsProps> = ({
               {/* Continuous Table rendering (no heat segregation) */}
               {(() => {
                 const continuousA4Participants = evtHeats.length > 0
-                  ? evtHeats
-                      .slice()
-                      .sort((a, b) => (a.heatNumber || 0) - (b.heatNumber || 0))
-                      .flatMap((heat) => heat.participants || [])
+                  ? Array.from(
+                      evtHeats
+                        .flatMap((heat) => heat.participants || [])
+                        .reduce((map, p) => {
+                          const ch = Number(p.chestNo);
+                          if (ch && !map.has(ch)) map.set(ch, p);
+                          return map;
+                        }, new Map<number, any>())
+                        .values()
+                    ).sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
                   : enrolled.map((cand) => ({
                       chestNo: cand.chestNo,
                       candidateName: cand.name,
@@ -2240,7 +2398,7 @@ export const Reports: React.FC<ReportsProps> = ({
           const isHitRequired = evt.requiredHit !== false && String(evt.requiredHit).toLowerCase() !== 'no';
           
           const finalistsList = directFinalists.length > 0
-            ? directFinalists
+            ? [...directFinalists].sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
             : (!isHitRequired
                 ? candidates
                     .filter(c => (c.selectedEvents || []).map(Number).includes(Number(evt.Evt_No)))

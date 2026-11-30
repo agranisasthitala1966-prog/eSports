@@ -43,36 +43,31 @@ export const FinalList: React.FC<FinalListProps> = ({
 
   // Add athlete manually to finalists
   const handleAddFinalist = async (cand: Candidate) => {
-    if (finalists.some(f => f.chestNo === cand.chestNo)) return;
+    if (finalists.some(f => Number(f.chestNo) === Number(cand.chestNo))) return;
 
-    const nextLane = finalists.length + 1;
     const newFinalist: FinalParticipant = {
-      chestNo: cand.chestNo,
+      chestNo: Number(cand.chestNo),
       candidateName: cand.name,
       club: cand.club,
-      lane: nextLane,
     };
 
+    const updated = [...finalists, newFinalist].sort(
+      (a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)
+    );
+
     await onSaveResult({
-      eventNo: selectedEvtNo,
-      finalists: [...finalists, newFinalist],
+      id: currentResult?.id || `res_evt_${Number(selectedEvtNo)}`,
+      eventNo: Number(selectedEvtNo),
+      finalists: updated,
       completed: false,
     });
   };
 
   const handleRemoveFinalist = async (chestNo: number) => {
-    const updated = finalists.filter(f => f.chestNo !== chestNo);
+    const updated = finalists.filter(f => Number(f.chestNo) !== Number(chestNo));
     await onSaveResult({
-      eventNo: selectedEvtNo,
-      finalists: updated,
-      completed: currentResult?.completed || false,
-    });
-  };
-
-  const updateFinalistLane = async (chestNo: number, lane: number) => {
-    const updated = finalists.map(f => (f.chestNo === chestNo ? { ...f, lane } : f));
-    await onSaveResult({
-      eventNo: selectedEvtNo,
+      id: currentResult?.id || `res_evt_${Number(selectedEvtNo)}`,
+      eventNo: Number(selectedEvtNo),
       finalists: updated,
       completed: currentResult?.completed || false,
     });
@@ -80,10 +75,11 @@ export const FinalList: React.FC<FinalListProps> = ({
 
   // Enrolled candidates not yet in finalists
   const availableCandidates = useMemo(() => {
-    const finalistChestSet = new Set(finalists.map(f => f.chestNo));
+    const finalistChestSet = new Set(finalists.map(f => Number(f.chestNo)));
     return candidates
-      .filter(c => (c.selectedEvents || []).includes(selectedEvtNo))
-      .filter(c => !finalistChestSet.has(c.chestNo));
+      .filter(c => (c.selectedEvents || []).map(Number).includes(Number(selectedEvtNo)))
+      .filter(c => !finalistChestSet.has(Number(c.chestNo)))
+      .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
   }, [candidates, selectedEvtNo, finalists]);
 
   return (
@@ -100,7 +96,7 @@ export const FinalList: React.FC<FinalListProps> = ({
             Event Finalists Start List
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Final starting lineup, lane allocations, and direct handoff to the podium ranking list.
+            Final starting lineup and direct handoff to the podium ranking list.
           </p>
         </div>
 
@@ -165,7 +161,7 @@ export const FinalList: React.FC<FinalListProps> = ({
             <Medal className="w-4 h-4 text-purple-600" />
             <span>Final Starting Grid • {finalists.length} Competitors</span>
           </h3>
-          <span className="text-xs text-slate-500">Lanes 1 to 8</span>
+          <span className="text-xs text-slate-500">All Chest #</span>
         </div>
 
         {finalists.length === 0 ? (
@@ -181,7 +177,7 @@ export const FinalList: React.FC<FinalListProps> = ({
             <table className="w-full text-left text-sm">
               <thead>
                 <tr className="bg-slate-50/50 text-[11px] font-bold text-slate-500 uppercase border-b border-slate-100">
-                  <th className="py-2.5 px-4 w-20 text-center">Lane</th>
+                  <th className="py-2.5 px-4 w-16 text-center">Sl.</th>
                   <th className="py-2.5 px-4 w-24">Chest #</th>
                   <th className="py-2.5 px-4">Athlete Name</th>
                   <th className="py-2.5 px-4">Representing Club</th>
@@ -189,19 +185,12 @@ export const FinalList: React.FC<FinalListProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {finalists
-                  .sort((a, b) => (a.lane || 0) - (b.lane || 0))
-                  .map((f) => (
+                {[...finalists]
+                  .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
+                  .map((f, idx) => (
                     <tr key={f.chestNo} className="hover:bg-slate-50/60 transition-colors">
-                      <td className="py-2.5 px-4 text-center">
-                        <input
-                          type="number"
-                          min="1"
-                          max="12"
-                          value={f.lane || 1}
-                          onChange={(e) => updateFinalistLane(f.chestNo, parseInt(e.target.value, 10) || 1)}
-                          className="w-12 text-center py-1 rounded border border-slate-300 font-bold text-xs"
-                        />
+                      <td className="py-2.5 px-4 text-center font-mono text-xs font-bold text-slate-500">
+                        {idx + 1}
                       </td>
                       <td className="py-2.5 px-4 font-mono font-bold text-blue-900">
                         #{f.chestNo}

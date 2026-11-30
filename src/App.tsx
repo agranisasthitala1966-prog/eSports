@@ -148,6 +148,7 @@ function sanitizeUniqueCandidates(list: Candidate[]): Candidate[] {
 export default function App() {
   const [mode, setMode] = useState<'client' | 'server'>('client');
   const [activeTab, setActiveTab] = useState<string>('enroll');
+  const [candidatesReturnTab, setCandidatesReturnTab] = useState<string>('enroll');
 
   // Core Data - initialized from local storage cache for instant 0ms first paint on mobile
   const [candidates, setCandidates] = useState<Candidate[]>(() => {
@@ -737,80 +738,123 @@ export default function App() {
   }, []);
 
   // Double-tap mobile bottom back button to exit the app silently (no extra message/subtitle)
-  const lastBackPressRef = useRef<number>(0);
-  const isExitingAppRef = useRef<boolean>(false);
+  const exitArmedUntilRef = useRef<number>(0);
+  const exitRearmTimerRef = useRef<number | null>(null);
+  const exitBootIdRef = useRef<string>(
+    typeof window !== 'undefined'
+      ? ((window as unknown as { __esportsExitBootId?: string }).__esportsExitBootId ||= `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+      : 'ssr'
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const DOUBLE_TAP_EXIT_WINDOW_MS = 2000;
+    const DOUBLE_TAP_EXIT_WINDOW_MS = 2500;
+    const bootId = exitBootIdRef.current;
+    const win = window as unknown as { __esportsExitMounted?: boolean };
 
-    try {
-      const existingState = window.history.state || {};
-      if (!existingState.__exitBase && !existingState.__exitGuard) {
-        window.history.replaceState({ ...existingState, __exitBase: true }, '', window.location.href);
+    const isActivationActive = () => {
+      if (typeof navigator !== 'undefined' && 'userActivation' in navigator) {
+        return Boolean((navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive);
       }
-    } catch {
-      // ignore history errors if sandboxed
-    }
+      return false;
+    };
 
-    // Push guard inside real user activation so mobile browsers (Chrome/Android) intercept the first Back press
-    const ensureActivatedGuard = () => {
-      if (isExitingAppRef.current) return;
+    const pushGuard = (activated: boolean) => {
       try {
-        const st = window.history.state || {};
-        if (!st.__exitGuard) {
-          window.history.pushState({ ...st, __exitGuard: true }, '', window.location.href);
+        const st = (window.history.state || {}) as Record<string, unknown>;
+        const sameBoot = st.__bootId === bootId;
+        const alreadyGuarded = sameBoot && st.__exitGuard === true && (!activated || st.__activated === true);
+        if (!alreadyGuarded) {
+          window.history.pushState(
+            { ...st, __bootId: bootId, __exitBase: false, __exitGuard: true, __activated: activated },
+            '',
+            window.location.href
+          );
         }
       } catch {
         // ignore history errors if sandboxed
       }
     };
 
-    window.addEventListener('pointerdown', ensureActivatedGuard, { capture: true, passive: true });
-    window.addEventListener('keydown', ensureActivatedGuard, { capture: true, passive: true });
-
-    const handlePopState = () => {
-      if (isExitingAppRef.current) return;
-
-      const now = Date.now();
-      const isDoubleTap = lastBackPressRef.current > 0 && now - lastBackPressRef.current <= DOUBLE_TAP_EXIT_WINDOW_MS;
-
-      if (isDoubleTap) {
-        isExitingAppRef.current = true;
-        lastBackPressRef.current = 0;
-        try {
-          window.history.back();
-        } catch {
-          // ignore
-        }
-        window.setTimeout(() => {
-          try {
-            window.close();
-          } catch {
-            // ignore if browser disallows window.close()
-          }
-        }, 100);
-        return;
-      }
-
-      // First tap: silently stay in app and arm double-tap window
-      lastBackPressRef.current = now;
+    if (!win.__esportsExitMounted) {
+      win.__esportsExitMounted = true;
       try {
-        window.history.pushState(
-          { ...(window.history.state || {}), __exitGuard: true },
+        const existingState = (window.history.state || {}) as Record<string, unknown>;
+        window.history.replaceState(
+          { ...existingState, __bootId: bootId, __exitBase: true, __exitGuard: false, __activated: false },
           '',
           window.location.href
         );
+        // Push an initial unactivated mount guard for WebViews/browsers without History Manipulation Intervention.
+        // On Chrome Android, a genuine user-activated guard will be pushed on the first tap/click/key.
+        pushGuard(false);
       } catch {
         // ignore history errors if sandboxed
+      }
+    }
+
+    const ensureActivatedGuard = (event: Event) => {
+      const isReliableTapOrKey = event.type === 'click' || event.type === 'keydown';
+      if (!isActivationActive() && !isReliableTapOrKey) {
+        return;
+      }
+      if (exitRearmTimerRef.current !== null) {
+        window.clearTimeout(exitRearmTimerRef.current);
+        exitRearmTimerRef.current = null;
+      }
+      exitArmedUntilRef.current = 0;
+      pushGuard(true);
+    };
+
+    window.addEventListener('pointerup', ensureActivatedGuard, { capture: true, passive: true });
+    window.addEventListener('touchend', ensureActivatedGuard, { capture: true, passive: true });
+    window.addEventListener('click', ensureActivatedGuard, { capture: true, passive: true });
+    window.addEventListener('keydown', ensureActivatedGuard, { capture: true, passive: true });
+
+    const handlePopState = () => {
+      const now = Date.now();
+      const st = (window.history.state || {}) as Record<string, unknown>;
+      const sameBoot = st.__bootId === bootId;
+
+      // Second Back press within the exit window -> allow immediate exit (and step past any remaining guard/base layer)
+      if (exitArmedUntilRef.current > now) {
+        if (sameBoot && (st.__exitBase || st.__exitGuard)) {
+          try {
+            window.history.back();
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      // First Back press: popped from activated guard -> unactivated mount guard or base entry.
+      // Stay in the app for DOUBLE_TAP_EXIT_WINDOW_MS so a second Back press exits immediately.
+      if (!sameBoot || !st.__exitGuard || !st.__activated) {
+        exitArmedUntilRef.current = now + DOUBLE_TAP_EXIT_WINDOW_MS;
+        if (exitRearmTimerRef.current !== null) {
+          window.clearTimeout(exitRearmTimerRef.current);
+        }
+        exitRearmTimerRef.current = window.setTimeout(() => {
+          exitRearmTimerRef.current = null;
+          exitArmedUntilRef.current = 0;
+          if (isActivationActive()) {
+            pushGuard(true);
+          }
+        }, DOUBLE_TAP_EXIT_WINDOW_MS);
       }
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => {
+      if (exitRearmTimerRef.current !== null) {
+        window.clearTimeout(exitRearmTimerRef.current);
+      }
       window.removeEventListener('popstate', handlePopState);
-      window.removeEventListener('pointerdown', ensureActivatedGuard, { capture: true });
+      window.removeEventListener('pointerup', ensureActivatedGuard, { capture: true });
+      window.removeEventListener('touchend', ensureActivatedGuard, { capture: true });
+      window.removeEventListener('click', ensureActivatedGuard, { capture: true });
       window.removeEventListener('keydown', ensureActivatedGuard, { capture: true });
     };
   }, []);
@@ -1187,7 +1231,11 @@ export default function App() {
 
   // Hit List / Heats Handlers
   const handleSaveHeat = async (heat: Partial<EventHeat>) => {
-    await api.saveHeat(heat);
+    const evtNo = Number(heat.eventNo);
+    const canonicalHeat = !Number.isNaN(evtNo)
+      ? { ...heat, id: `heat_evt_${evtNo}`, eventNo: evtNo }
+      : heat;
+    await api.saveHeat(canonicalHeat);
     await loadData(true);
   };
 
@@ -1198,15 +1246,16 @@ export default function App() {
 
   const handlePromoteToFinal = async (evtNo: number, qualified: HeatParticipant[]) => {
     const existing = results.find((r) => Number(r.eventNo) === Number(evtNo));
-    const newFinalParticipants = qualified.map((q, idx) => ({
-      chestNo: q.chestNo,
-      candidateName: q.candidateName,
-      club: q.club,
-      lane: idx + 1,
-    }));
+    const newFinalParticipants = [...qualified]
+      .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
+      .map((q) => ({
+        chestNo: Number(q.chestNo),
+        candidateName: q.candidateName,
+        club: q.club,
+      }));
     await api.saveResult({
-      id: existing?.id || `res_evt_${evtNo}`,
-      eventNo: evtNo,
+      id: `res_evt_${Number(evtNo)}`,
+      eventNo: Number(evtNo),
       finalists: newFinalParticipants,
       completed: existing?.completed || false,
     });
@@ -1388,7 +1437,12 @@ export default function App() {
         currentMode={mode}
         setMode={handleModeChange}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        setActiveTab={(tab) => {
+          if (tab === 'candidates') {
+            setCandidatesReturnTab('enroll');
+          }
+          setActiveTab(tab);
+        }}
         settings={settings}
         events={events}
         results={results}
@@ -1496,7 +1550,10 @@ export default function App() {
             settings={settings}
             serverCandidates={candidates}
             onRefresh={() => loadData(true, 'server')}
-            onNavigateToCandidates={() => setActiveTab('candidates')}
+            onNavigateToCandidates={() => {
+              setCandidatesReturnTab('uploads');
+              setActiveTab('candidates');
+            }}
             onMergeSuccess={(msg) => {
               setSyncNotice({ type: 'success', message: msg });
               setTimeout(() => setSyncNotice(null), 6000);
@@ -1520,7 +1577,10 @@ export default function App() {
             serverCandidates={serverCandidates}
             heats={heats}
             results={results}
-            onNavigateToCandidates={() => setActiveTab('candidates')}
+            onNavigateToCandidates={() => {
+              setCandidatesReturnTab('enroll');
+              setActiveTab('candidates');
+            }}
             onSyncTrigger={handleSyncToServer}
             isSyncing={isSyncing}
             onEditCandidate={handleEditCandidate}
@@ -1548,7 +1608,7 @@ export default function App() {
             onSyncToServer={handleSyncToServer}
             onForceFullSync={handleForceFullSync}
             isSyncing={isSyncing}
-            onClose={() => setActiveTab('enroll')}
+            onClose={() => setActiveTab(candidatesReturnTab)}
           />
         )}
 

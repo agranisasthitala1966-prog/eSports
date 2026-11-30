@@ -25,7 +25,14 @@ process.on('unhandledRejection', (reason) => {
 // Enable CORS and iframe embedding in AI Studio preview with Bluetooth permissions
 app.use((req, res, next) => {
   res.removeHeader('X-Frame-Options');
-  res.header('Access-Control-Allow-Origin', '*');
+  const origin = req.headers.origin;
+  if (origin) {
+    res.header('Access-Control-Allow-Origin', origin);
+    res.header('Access-Control-Allow-Credentials', 'true');
+    res.header('Vary', 'Origin');
+  } else {
+    res.header('Access-Control-Allow-Origin', '*');
+  }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
   res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
   res.header('Permissions-Policy', 'bluetooth=*');
@@ -48,6 +55,20 @@ function applyNoStoreHeaders(res: Response) {
 }
 
 app.get('/sw.js', (req: Request, res: Response) => sendDynamicServiceWorker(req, res));
+
+app.get(['/manifest.json', '/manifest.webmanifest'], (_req: Request, res: Response) => {
+  applyNoStoreHeaders(res);
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  const distManifest = path.join(process.cwd(), 'dist', 'manifest.json');
+  const publicManifest = path.join(process.cwd(), 'public', 'manifest.json');
+  const targetPath = isProductionRuntime() && fs.existsSync(distManifest) ? distManifest : publicManifest;
+  try {
+    const raw = fs.readFileSync(targetPath, 'utf8');
+    res.send(raw);
+  } catch {
+    res.status(404).type('text/plain').send('Manifest not found');
+  }
+});
 
 app.use(express.static(path.join(process.cwd(), 'public'), {
   setHeaders: (res, filePath) => {
@@ -647,7 +668,126 @@ function saveDB(table = 'all') {
   }
 }
 
+function normalizeServerHeatParticipant(p: any) {
+  const clean: any = {
+    chestNo: Number(p.chestNo),
+    candidateName: String(p.candidateName || ''),
+    club: String(p.club || ''),
+    qualified: Boolean(p.qualified),
+  };
+  if (p.timeRecord !== undefined && p.timeRecord !== '') clean.timeRecord = p.timeRecord;
+  if (p.remarks !== undefined && p.remarks !== '') clean.remarks = p.remarks;
+  return clean;
+}
+
+function deduplicateServerHeats(rawHeats: any[]): {
+  heats: any[];
+  duplicateIdsToDelete: string[];
+  needsCanonicalRewrite: any[];
+} {
+  const byEvent = new Map<number, any[]>();
+  for (const h of rawHeats || []) {
+    if (!h || h.eventNo === undefined || h.eventNo === null || Number.isNaN(Number(h.eventNo))) continue;
+    const evtNo = Number(h.eventNo);
+    const list = byEvent.get(evtNo) || [];
+    list.push(h);
+    byEvent.set(evtNo, list);
+  }
+
+  const heats: any[] = [];
+  const duplicateIdsToDelete: string[] = [];
+  const needsCanonicalRewrite: any[] = [];
+  const statusRank = (s?: string) => (s === 'completed' ? 3 : s === 'running' ? 2 : 1);
+
+  for (const [evtNo, group] of Array.from(byEvent.entries()).sort((a, b) => a[0] - b[0])) {
+    const canonicalId = `heat_evt_${evtNo}`;
+    const pMap = new Map<number, any>();
+    let bestStatus = 'scheduled';
+    let hasCanonical = false;
+
+    for (const h of group) {
+      if (h.id === canonicalId) hasCanonical = true;
+      else if (h.id) duplicateIdsToDelete.push(String(h.id));
+
+      if (statusRank(h.status) > statusRank(bestStatus)) {
+        bestStatus = h.status;
+      }
+
+      for (const p of h.participants || []) {
+        const ch = Number(p.chestNo);
+        if (!ch || Number.isNaN(ch)) continue;
+        const prev = pMap.get(ch);
+        const norm = normalizeServerHeatParticipant(p);
+        pMap.set(ch, {
+          ...prev,
+          ...norm,
+          qualified: Boolean(prev?.qualified || norm.qualified),
+          timeRecord: norm.timeRecord || prev?.timeRecord,
+          remarks: norm.remarks || prev?.remarks,
+        });
+      }
+    }
+
+    const canonicalHeat = {
+      id: canonicalId,
+      eventNo: evtNo,
+      participants: Array.from(pMap.values()).sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)),
+      status: bestStatus,
+    };
+    heats.push(canonicalHeat);
+    if (!hasCanonical || group.length > 1) {
+      needsCanonicalRewrite.push(canonicalHeat);
+    }
+  }
+
+  return { heats, duplicateIdsToDelete, needsCanonicalRewrite };
+}
+
+function deduplicateServerResults(rawResults: any[]): any[] {
+  const byEvent = new Map<number, any[]>();
+  for (const r of rawResults || []) {
+    if (!r || r.eventNo === undefined || r.eventNo === null || Number.isNaN(Number(r.eventNo))) continue;
+    const evtNo = Number(r.eventNo);
+    const list = byEvent.get(evtNo) || [];
+    list.push(r);
+    byEvent.set(evtNo, list);
+  }
+  const deduped: any[] = [];
+  for (const [evtNo, group] of Array.from(byEvent.entries()).sort((a, b) => a[0] - b[0])) {
+    const canonicalId = `res_evt_${evtNo}`;
+    const canonical = group.find((r) => r.id === canonicalId);
+    const completedItem = group.find((r) => r.completed && (r.finalists || []).some((f: any) => f.position));
+    const richest = group.slice().sort((a, b) => (b.finalists?.length || 0) - (a.finalists?.length || 0))[0];
+    const chosen = completedItem || canonical || richest;
+    if (chosen) {
+      deduped.push({
+        ...chosen,
+        id: canonicalId,
+        eventNo: evtNo,
+        finalists: (chosen.finalists || [])
+          .map((f: any) => {
+            const clean: any = {
+              chestNo: Number(f.chestNo),
+              candidateName: String(f.candidateName || ''),
+              club: String(f.club || ''),
+            };
+            if (f.position !== undefined) clean.position = f.position;
+            if (f.resultValue !== undefined && f.resultValue !== '') clean.resultValue = f.resultValue;
+            if (f.jumpRecord !== undefined && f.jumpRecord !== '') clean.jumpRecord = f.jumpRecord;
+            if (f.points !== undefined) clean.points = f.points;
+            if (f.remarks !== undefined && f.remarks !== '') clean.remarks = f.remarks;
+            return clean;
+          })
+          .sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)),
+      });
+    }
+  }
+  return deduped;
+}
+
 loadDB();
+db.heats = deduplicateServerHeats(db.heats || []).heats;
+db.results = deduplicateServerResults(db.results || []);
 
 // ----------------------------------------------------
 // CLOUD FIRESTORE SYNCHRONIZATION (Global Persistent Master DB)
@@ -863,15 +1003,40 @@ async function syncFromFirestore() {
     });
     db.clubs = Array.from(clubMap.values());
 
-    // 5. Heats (authoritative, including empty)
-    const heatItems: any[] = [];
-    heatsSnap.forEach((d) => heatItems.push({ id: d.id, ...d.data() }));
-    db.heats = heatItems;
+    // 5. Heats (authoritative, deduplicated by eventNo, excluding direct-final events, auto-cleaning duplicate Firestore docs)
+    const directFinalEventNos = new Set(
+      (db.events || []).filter((e: any) => e.requiredHit === false).map((e: any) => Number(e.Evt_No))
+    );
+    const rawHeatItems: any[] = [];
+    const directFinalHeatIdsToDelete: string[] = [];
+    heatsSnap.forEach((d) => {
+      const data = d.data() as any;
+      if (data?.eventNo !== undefined && directFinalEventNos.has(Number(data.eventNo))) {
+        directFinalHeatIdsToDelete.push(d.id);
+      } else {
+        rawHeatItems.push({ id: d.id, ...data });
+      }
+    });
+    const {
+      heats: dedupedHeats,
+      duplicateIdsToDelete: dupHeatIds,
+      needsCanonicalRewrite: canonicalHeatsToWrite,
+    } = deduplicateServerHeats(rawHeatItems);
+    db.heats = dedupedHeats;
+    const allHeatIdsToDelete = [...dupHeatIds, ...directFinalHeatIdsToDelete];
+    if (cloudDb && !isCloudQuotaExceeded && (allHeatIdsToDelete.length > 0 || canonicalHeatsToWrite.length > 0)) {
+      Promise.all([
+        ...canonicalHeatsToWrite.map((h) =>
+          setDoc(doc(cloudDb, 'heats', String(h.id)), sanitizeData(h)).catch(() => {})
+        ),
+        ...allHeatIdsToDelete.map((dupId) => deleteDoc(doc(cloudDb, 'heats', dupId)).catch(() => {})),
+      ]).catch(() => {});
+    }
 
-    // 6. Results (authoritative, including empty)
-    const resItems: any[] = [];
-    resSnap.forEach((d) => resItems.push({ id: d.id, ...d.data() }));
-    db.results = resItems;
+    // 6. Results (authoritative, deduplicated by eventNo)
+    const rawResItems: any[] = [];
+    resSnap.forEach((d) => rawResItems.push({ id: d.id, ...d.data() }));
+    db.results = deduplicateServerResults(rawResItems);
 
     // 7. Uploads (authoritative, including empty)
     const uploadItems: any[] = [];
@@ -2520,40 +2685,95 @@ app.get('/api/heats', (req: Request, res: Response) => {
 });
 
 app.post('/api/heats', (req: Request, res: Response) => {
-  const heat = req.body;
-  if (!heat.id) {
-    heat.id = `heat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const incoming = req.body || {};
+  const evtNo = Number(incoming.eventNo);
+  const evtObj = !Number.isNaN(evtNo)
+    ? (db.events || []).find((e: any) => Number(e.Evt_No) === evtNo)
+    : undefined;
+
+  if (evtObj && evtObj.requiredHit === false) {
+    db.heats = (db.heats || []).filter((h) => Number(h.eventNo) !== evtNo);
+    saveDB('heats');
+    if (cloudDb && !isCloudQuotaExceeded) {
+      getDocs(collection(cloudDb, 'heats'))
+        .then((snap) => {
+          snap.docs.forEach((d) => {
+            if (Number(d.data()?.eventNo) === evtNo) {
+              deleteDoc(d.ref).catch(() => {});
+            }
+          });
+        })
+        .catch(() => {});
+    }
+    return res.json({ success: true, skippedDirectFinal: true, heat: null });
   }
 
-  // Ensure cancelled chest numbers never appear in any hit lists
+  const canonicalId = !Number.isNaN(evtNo)
+    ? `heat_evt_${evtNo}`
+    : String(incoming.id || `heat_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`);
+
+  // Ensure cancelled chest numbers never appear in any hit lists and strip heatNumber/lane segregation
   const cancelledChests = new Set(
     (db.candidates || []).filter((c: any) => c.isCancelled || c.status === 'cancelled').map((c: any) => Number(c.chestNo))
   );
-  if (Array.isArray(heat.participants)) {
-    heat.participants = heat.participants.filter((p: any) => !cancelledChests.has(Number(p.chestNo)));
-  }
+  const participants = Array.isArray(incoming.participants)
+    ? incoming.participants
+        .filter((p: any) => !cancelledChests.has(Number(p.chestNo)))
+        .map(normalizeServerHeatParticipant)
+        .sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
+    : [];
 
-  const idx = db.heats.findIndex((h) => h.id === heat.id);
-  if (idx >= 0) {
-    db.heats[idx] = heat;
-  } else {
+  const heat = {
+    id: canonicalId,
+    eventNo: !Number.isNaN(evtNo) ? evtNo : incoming.eventNo,
+    participants,
+    status: incoming.status || 'scheduled',
+  };
+
+  // Enforce strictly ONE record per eventNo in db.heats
+  db.heats = (db.heats || []).filter(
+    (h) => h.id !== canonicalId && (Number.isNaN(evtNo) || Number(h.eventNo) !== evtNo)
+  );
   db.heats.push(heat);
-  }
   saveDB('heats');
+
   if (cloudDb && !isCloudQuotaExceeded) {
-    setDoc(doc(cloudDb, 'heats', String(heat.id)), sanitizeData(heat), { merge: true }).catch((e) =>
+    setDoc(doc(cloudDb, 'heats', String(canonicalId)), sanitizeData(heat)).catch((e) =>
       handleCloudError(e, 'POST /api/heats setDoc')
     );
+    if (!Number.isNaN(evtNo)) {
+      getDocs(collection(cloudDb, 'heats'))
+        .then((snap) => {
+          snap.docs.forEach((d) => {
+            if (Number(d.data()?.eventNo) === evtNo && d.id !== canonicalId) {
+              deleteDoc(d.ref).catch(() => {});
+            }
+          });
+        })
+        .catch(() => {});
+    }
   }
   res.json({ success: true, heat });
 });
 
 app.delete('/api/heats/:id', (req: Request, res: Response) => {
   const heatId = req.params.id;
-  db.heats = db.heats.filter((h) => h.id !== heatId);
+  db.heats = db.heats.filter(
+    (h) => h.id !== heatId && `heat_evt_${h.eventNo}` !== heatId && String(h.eventNo) !== heatId
+  );
   saveDB('heats');
   if (cloudDb && !isCloudQuotaExceeded) {
     deleteDoc(doc(cloudDb, 'heats', heatId)).catch((e) => handleCloudError(e, 'DELETE /api/heats deleteDoc'));
+    getDocs(collection(cloudDb, 'heats'))
+      .then((snap) => {
+        snap.docs.forEach((d) => {
+          const dData = d.data() as any;
+          if (d.id === heatId || dData?.id === heatId || `heat_evt_${dData?.eventNo}` === heatId || String(dData?.eventNo) === heatId) {
+            deleteDoc(d.ref).catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
   }
   res.json({ success: true });
 });
@@ -2564,11 +2784,33 @@ app.get('/api/results', (req: Request, res: Response) => {
 });
 
 app.post('/api/results', (req: Request, res: Response) => {
-  const result = req.body;
-  if (!result.id) {
-    result.id = `res_evt_${result.eventNo}`;
+  const result = { ...(req.body || {}) };
+  const evtNo = Number(result.eventNo);
+  if (!Number.isNaN(evtNo)) {
+    result.id = `res_evt_${evtNo}`;
+    result.eventNo = evtNo;
+  } else if (!result.id) {
+    result.id = `res_${Date.now()}`;
   }
-  const idx = db.results.findIndex((r) => r.id === result.id || Number(r.eventNo) === Number(result.eventNo));
+  if (Array.isArray(result.finalists)) {
+    result.finalists = result.finalists
+      .map((f: any) => {
+        const clean: any = {
+          chestNo: Number(f.chestNo),
+          candidateName: String(f.candidateName || ''),
+          club: String(f.club || ''),
+        };
+        if (f.position !== undefined) clean.position = f.position;
+        if (f.resultValue !== undefined && f.resultValue !== '') clean.resultValue = f.resultValue;
+        if (f.jumpRecord !== undefined && f.jumpRecord !== '') clean.jumpRecord = f.jumpRecord;
+        if (f.points !== undefined) clean.points = f.points;
+        if (f.remarks !== undefined && f.remarks !== '') clean.remarks = f.remarks;
+        return clean;
+      })
+      .sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
+  }
+
+  const idx = db.results.findIndex((r) => r.id === result.id || (!Number.isNaN(evtNo) && Number(r.eventNo) === evtNo));
   let savedResult = result;
   if (idx >= 0) {
     const existing = db.results[idx];
@@ -2584,8 +2826,11 @@ app.post('/api/results', (req: Request, res: Response) => {
       });
     }
 
-    db.results[idx] = { ...db.results[idx], ...result };
-    savedResult = db.results[idx];
+    savedResult = { ...db.results[idx], ...result, id: result.id };
+    db.results = (db.results || []).filter(
+      (r) => r.id !== result.id && (Number.isNaN(evtNo) || Number(r.eventNo) !== evtNo)
+    );
+    db.results.push(savedResult);
   } else {
     db.results.push(result);
   }
@@ -2593,7 +2838,7 @@ app.post('/api/results', (req: Request, res: Response) => {
   saveDB('clubs');
   saveDB('results');
   if (cloudDb && !isCloudQuotaExceeded) {
-    setDoc(doc(cloudDb, 'results', String(savedResult.id)), sanitizeData(savedResult), { merge: true }).catch((e) =>
+    setDoc(doc(cloudDb, 'results', String(savedResult.id)), sanitizeData(savedResult)).catch((e) =>
       handleCloudError(e, 'POST /api/results setDoc')
     );
   }
@@ -2633,6 +2878,31 @@ app.post('/api/db/raw/:table', (req: Request, res: Response) => {
     const existing = db.clubs.find((c) => (c.Reg_Club || c.name || '').trim().toUpperCase() === regClub);
     row.id = existing?.id || makeCanonicalClubDocId(regClub);
     db.clubs = db.clubs.filter((c) => (c.Reg_Club || c.name || '').trim().toUpperCase() !== regClub && c.id !== row.id);
+  } else if (table === 'heats') {
+    const evtNo = Number(row.eventNo);
+    const canonicalId = !Number.isNaN(evtNo) ? `heat_evt_${evtNo}` : String(row.id || `heats_${Date.now()}`);
+    row.id = canonicalId;
+    if (!Number.isNaN(evtNo)) row.eventNo = evtNo;
+    delete row.heatNumber;
+    row.participants = Array.isArray(row.participants)
+      ? row.participants.map(normalizeServerHeatParticipant).sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
+      : [];
+    db.heats = (db.heats || []).filter((h: any) => h.id !== canonicalId && (Number.isNaN(evtNo) || Number(h.eventNo) !== evtNo));
+  } else if (table === 'results') {
+    const evtNo = Number(row.eventNo);
+    const canonicalId = !Number.isNaN(evtNo) ? `res_evt_${evtNo}` : String(row.id || `results_${Date.now()}`);
+    row.id = canonicalId;
+    if (!Number.isNaN(evtNo)) row.eventNo = evtNo;
+    if (Array.isArray(row.finalists)) {
+      row.finalists = row.finalists
+        .map((f: any) => {
+          const clean = { ...f };
+          delete clean.lane;
+          return clean;
+        })
+        .sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
+    }
+    db.results = (db.results || []).filter((r: any) => r.id !== canonicalId && (Number.isNaN(evtNo) || Number(r.eventNo) !== evtNo));
   } else if (!row.id && table !== 'events') {
     row.id = table === 'candidates' && row.chestNo ? `cand_${row.chestNo}` : `${table}_${Date.now()}`;
   }
@@ -2661,9 +2931,25 @@ app.post('/api/db/raw/:table', (req: Request, res: Response) => {
         } else if (table === 'candidates') {
           await setDoc(doc(cloudDb, 'candidates', String(row.id)), sanitizeData(row), { merge: true });
         } else if (table === 'heats') {
-          await setDoc(doc(cloudDb, 'heats', String(row.id)), sanitizeData(row), { merge: true });
+          await setDoc(doc(cloudDb, 'heats', String(row.id)), sanitizeData(row));
+          if (row.eventNo !== undefined && !Number.isNaN(Number(row.eventNo))) {
+            const snap = await getDocs(collection(cloudDb, 'heats'));
+            for (const d of snap.docs) {
+              if (Number(d.data()?.eventNo) === Number(row.eventNo) && d.id !== String(row.id)) {
+                await deleteDoc(d.ref).catch(() => {});
+              }
+            }
+          }
         } else if (table === 'results') {
-          await setDoc(doc(cloudDb, 'results', String(row.id)), sanitizeData(row), { merge: true });
+          await setDoc(doc(cloudDb, 'results', String(row.id)), sanitizeData(row));
+          if (row.eventNo !== undefined && !Number.isNaN(Number(row.eventNo))) {
+            const snap = await getDocs(collection(cloudDb, 'results'));
+            for (const d of snap.docs) {
+              if (Number(d.data()?.eventNo) === Number(row.eventNo) && d.id !== String(row.id)) {
+                await deleteDoc(d.ref).catch(() => {});
+              }
+            }
+          }
         }
       } catch (e) {
         handleCloudError(e, `raw creating row in ${table}`);
@@ -2683,10 +2969,18 @@ app.put('/api/db/raw/:table', async (req: Request, res: Response) => {
     db.settings = { ...db.settings, ...req.body };
     saveDB('settings');
   } else if (Array.isArray(req.body)) {
-    (db as any)[table] = req.body;
+    (db as any)[table] = table === 'heats'
+      ? deduplicateServerHeats(req.body)
+      : table === 'results'
+      ? deduplicateServerResults(req.body)
+      : req.body;
     saveDBLocalOnly(table);
   } else if (Array.isArray(req.body.records)) {
-    (db as any)[table] = req.body.records;
+    (db as any)[table] = table === 'heats'
+      ? deduplicateServerHeats(req.body.records)
+      : table === 'results'
+      ? deduplicateServerResults(req.body.records)
+      : req.body.records;
     saveDBLocalOnly(table);
   } else {
     return res.status(400).json({ error: 'Expected array of records or settings object' });
@@ -2700,8 +2994,8 @@ app.put('/api/db/raw/:table', async (req: Request, res: Response) => {
         const regName = String(item.Reg_Club || item.name || '').trim().toUpperCase();
         return item.id ? (String(item.id).startsWith('club_') ? String(item.id) : `club_${item.id}`) : makeCanonicalClubDocId(regName || String(idx));
       }
-      if (table === 'results') return String(item.id || `res_evt_${item.eventNo ?? idx}`);
-      if (table === 'heats') return String(item.id || `heat_${item.eventNo ?? 0}_${item.heatNumber ?? idx}`);
+      if (table === 'results') return String(item.eventNo !== undefined ? `res_evt_${item.eventNo}` : (item.id || `res_evt_${idx}`));
+      if (table === 'heats') return String(item.eventNo !== undefined ? `heat_evt_${item.eventNo}` : (item.id || `heat_evt_${idx}`));
       return String(item.id || `${colName}_${Date.now()}_${idx}`);
     });
   }
@@ -2726,7 +3020,8 @@ app.put('/api/db/raw/:table/:id', (req: Request, res: Response) => {
   const arr = db[table] as any[];
   let idx = arr.findIndex((item) => {
     if (table === 'events') return String(item.Evt_No) === id || String(item.id) === id;
-    if (table === 'results') return String(item.id) === id || String(item.eventNo) === id;
+    if (table === 'heats') return String(item.id) === id || `heat_evt_${item.eventNo}` === id || String(item.eventNo) === id;
+    if (table === 'results') return String(item.id) === id || `res_evt_${item.eventNo}` === id || String(item.eventNo) === id;
     if (table === 'candidates') return String(item.id) === id || String(item.chestNo) === id;
     if (table === 'clubs') return String(item.id) === id || String(item.name) === id || String(item.shortCode) === id;
     return String(item.id) === id;
@@ -2738,6 +3033,7 @@ app.put('/api/db/raw/:table/:id', (req: Request, res: Response) => {
       if (req.body.id && String(item.id) === String(req.body.id)) return true;
       if (table === 'events' && req.body.Evt_No !== undefined && Number(item.Evt_No) === Number(req.body.Evt_No)) return true;
       if (table === 'candidates' && req.body.chestNo !== undefined && String(item.chestNo) === String(req.body.chestNo)) return true;
+      if (table === 'heats' && req.body.eventNo !== undefined && Number(item.eventNo) === Number(req.body.eventNo)) return true;
       if (table === 'results' && req.body.eventNo !== undefined && Number(item.eventNo) === Number(req.body.eventNo)) return true;
       return false;
     });
@@ -2750,6 +3046,37 @@ app.put('/api/db/raw/:table/:id', (req: Request, res: Response) => {
   } else {
     arr[idx] = { ...arr[idx], ...req.body };
     finalRow = arr[idx];
+  }
+
+  if (table === 'heats') {
+    const evtNo = Number(finalRow.eventNo);
+    const canonicalId = !Number.isNaN(evtNo) ? `heat_evt_${evtNo}` : String(finalRow.id || id);
+    finalRow = {
+      id: canonicalId,
+      eventNo: !Number.isNaN(evtNo) ? evtNo : finalRow.eventNo,
+      status: finalRow.status || 'scheduled',
+      participants: Array.isArray(finalRow.participants)
+        ? finalRow.participants.map(normalizeServerHeatParticipant).sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
+        : [],
+    };
+    db.heats = (db.heats || []).filter((h: any) => h.id !== canonicalId && h.id !== id && (Number.isNaN(evtNo) || Number(h.eventNo) !== evtNo));
+    db.heats.push(finalRow);
+  } else if (table === 'results') {
+    const evtNo = Number(finalRow.eventNo);
+    const canonicalId = !Number.isNaN(evtNo) ? `res_evt_${evtNo}` : String(finalRow.id || id);
+    finalRow = { ...finalRow, id: canonicalId };
+    if (!Number.isNaN(evtNo)) finalRow.eventNo = evtNo;
+    if (Array.isArray(finalRow.finalists)) {
+      finalRow.finalists = finalRow.finalists
+        .map((f: any) => {
+          const clean = { ...f };
+          delete clean.lane;
+          return clean;
+        })
+        .sort((a: any, b: any) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
+    }
+    db.results = (db.results || []).filter((r: any) => r.id !== canonicalId && r.id !== id && (Number.isNaN(evtNo) || Number(r.eventNo) !== evtNo));
+    db.results.push(finalRow);
   }
 
   saveDB(table);
@@ -2766,9 +3093,21 @@ app.put('/api/db/raw/:table/:id', (req: Request, res: Response) => {
         } else if (table === 'candidates') {
           await setDoc(doc(cloudDb, 'candidates', String(finalRow.id || id)), sanitizeData(finalRow), { merge: true });
         } else if (table === 'heats') {
-          await setDoc(doc(cloudDb, 'heats', String(finalRow.id || id)), sanitizeData(finalRow), { merge: true });
+          await setDoc(doc(cloudDb, 'heats', String(finalRow.id)), sanitizeData(finalRow));
+          const snap = await getDocs(collection(cloudDb, 'heats'));
+          for (const d of snap.docs) {
+            if ((d.id === id || (finalRow.eventNo !== undefined && Number(d.data()?.eventNo) === Number(finalRow.eventNo))) && d.id !== String(finalRow.id)) {
+              await deleteDoc(d.ref).catch(() => {});
+            }
+          }
         } else if (table === 'results') {
-          await setDoc(doc(cloudDb, 'results', String(finalRow.id || id)), sanitizeData(finalRow), { merge: true });
+          await setDoc(doc(cloudDb, 'results', String(finalRow.id)), sanitizeData(finalRow));
+          const snap = await getDocs(collection(cloudDb, 'results'));
+          for (const d of snap.docs) {
+            if ((d.id === id || (finalRow.eventNo !== undefined && Number(d.data()?.eventNo) === Number(finalRow.eventNo))) && d.id !== String(finalRow.id)) {
+              await deleteDoc(d.ref).catch(() => {});
+            }
+          }
         } else if (table === 'clientUploads') {
           await setDoc(doc(cloudDb, 'uploads', String(finalRow.id || id)), sanitizeData(finalRow), { merge: true });
         }
@@ -2939,14 +3278,15 @@ app.get(['/api/db/export-excel', '/api/db/export-xlsx'], async (req: Request, re
     ];
 
     // 2. Sheet: Event Allocation
-    const heatParticipantsMap = new Map<string, { qualified?: boolean; heatNumber: number }>();
+    const heatParticipantsMap = new Map<string, { qualified?: boolean }>();
     (db.heats || []).forEach((h: any) => {
       const evtNo = Number(h.eventNo);
       (h.participants || []).forEach((p: any) => {
         const chestNo = Number(p.chestNo);
-        heatParticipantsMap.set(`${evtNo}_${chestNo}`, {
-          qualified: Boolean(p.qualified),
-          heatNumber: h.heatNumber,
+        const key = `${evtNo}_${chestNo}`;
+        const prev = heatParticipantsMap.get(key);
+        heatParticipantsMap.set(key, {
+          qualified: Boolean(prev?.qualified || p.qualified),
         });
       });
     });
@@ -3171,8 +3511,8 @@ app.post('/api/db/restore', async (req: Request, res: Response) => {
     events: dump.events || [...DEFAULT_EVENTS],
     candidates: dump.candidates || [],
     clubs: dump.clubs || [...DEFAULT_CLUBS],
-    results: dump.results || [],
-    heats: dump.heats || [],
+    results: deduplicateServerResults(dump.results || []),
+    heats: deduplicateServerHeats(dump.heats || []).heats,
     settings: dump.settings || { ...DEFAULT_SETTINGS },
     clientUploads: dump.clientUploads || dump.uploads || [],
     lastUpdated: new Date().toISOString(),
@@ -3183,8 +3523,8 @@ app.post('/api/db/restore', async (req: Request, res: Response) => {
       replaceFirestoreCollection('events', db.events, (e) => `evt_${e.Evt_No}`),
       replaceFirestoreCollection('candidates', db.candidates, (c, i) => String(c.id || `cand_${c.chestNo || i}`)),
       replaceFirestoreCollection('clubs', db.clubs, (c, i) => String(c.id || makeCanonicalClubDocId(c.Reg_Club || c.name || String(i)))),
-      replaceFirestoreCollection('heats', db.heats, (h, i) => String(h.id || `heat_${h.eventNo ?? 0}_${h.heatNumber ?? i}`)),
-      replaceFirestoreCollection('results', db.results, (r, i) => String(r.id || `res_evt_${r.eventNo ?? i}`)),
+      replaceFirestoreCollection('heats', db.heats, (h, i) => String(h.eventNo !== undefined ? `heat_evt_${h.eventNo}` : (h.id || `heat_evt_${i}`))),
+      replaceFirestoreCollection('results', db.results, (r, i) => String(r.eventNo !== undefined ? `res_evt_${r.eventNo}` : (r.id || `res_evt_${i}`))),
       replaceFirestoreCollection('uploads', db.clientUploads, (u, i) => String(u.id || `upload_${i}`)),
       setDoc(doc(cloudDb, 'settings', 'meet_settings'), sanitizeData(db.settings), { merge: true }).catch(() => {}),
     ]);
@@ -3211,8 +3551,8 @@ app.post('/api/db/restore-athletes', async (req: Request, res: Response) => {
   db.candidates = payload.candidates.map((c: any, idx: number) =>
     toServerCandidateRecord(c, Number(c.chestNo) || (101 + idx), c)
   );
-  db.heats = Array.isArray(payload.heats) ? payload.heats : [];
-  db.results = Array.isArray(payload.results) ? payload.results : [];
+  db.heats = deduplicateServerHeats(Array.isArray(payload.heats) ? payload.heats : []).heats;
+  db.results = deduplicateServerResults(Array.isArray(payload.results) ? payload.results : []);
   syncClubMasterRecords(true);
   db.lastUpdated = new Date().toISOString();
 
@@ -3220,8 +3560,8 @@ app.post('/api/db/restore-athletes', async (req: Request, res: Response) => {
   if (cloudDb && !isCloudQuotaExceeded) {
     await Promise.all([
       replaceFirestoreCollection('candidates', db.candidates, (c, i) => String(c.id || `cand_${c.chestNo || i}`)),
-      replaceFirestoreCollection('heats', db.heats, (h, i) => String(h.id || `heat_${h.eventNo ?? 0}_${h.heatNumber ?? i}`)),
-      replaceFirestoreCollection('results', db.results, (r, i) => String(r.id || `res_evt_${r.eventNo ?? i}`)),
+      replaceFirestoreCollection('heats', db.heats, (h, i) => String(h.eventNo !== undefined ? `heat_evt_${h.eventNo}` : (h.id || `heat_evt_${i}`))),
+      replaceFirestoreCollection('results', db.results, (r, i) => String(r.eventNo !== undefined ? `res_evt_${r.eventNo}` : (r.id || `res_evt_${i}`))),
       replaceFirestoreCollection('clubs', db.clubs, (c, i) => String(c.id || makeCanonicalClubDocId(c.Reg_Club || c.name || String(i)))),
     ]);
   }

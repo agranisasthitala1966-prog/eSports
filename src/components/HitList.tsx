@@ -217,8 +217,7 @@ export const HitList: React.FC<HitListProps> = ({
   }, [currentResult, cancelledChestSet]);
   const isAlreadyPromoted = savedFinalists.length > 0;
 
-  // Unified participant list combining ALL enrolled candidates and qualification flags across ALL heats
-  // Ensures selecting an event ALWAYS populates all candidates below (never truncated to 8 heat lanes)
+  // Unified participant list combining ALL enrolled candidates and qualification flags without heat or lane segregation
   const mergedEventParticipants: HeatParticipant[] = useMemo(() => {
     const heatMap = new Map<number, HeatParticipant>();
     eventHeats.forEach((h) => {
@@ -227,60 +226,66 @@ export const HitList: React.FC<HitListProps> = ({
         if (!ch || cancelledChestSet.has(ch)) return;
         const prev = heatMap.get(ch);
         heatMap.set(ch, {
-          ...p,
           chestNo: ch,
+          candidateName: p.candidateName,
+          club: p.club,
           qualified: prev ? Boolean(prev.qualified || p.qualified) : Boolean(p.qualified),
+          ...(p.timeRecord ? { timeRecord: p.timeRecord } : {}),
+          ...(p.remarks ? { remarks: p.remarks } : {}),
         });
       });
     });
 
     const combinedMap = new Map<number, HeatParticipant>();
-    enrolledCandidates.forEach((cand, idx) => {
+    enrolledCandidates.forEach((cand) => {
       const ch = Number(cand.chestNo);
       const fromHeat = heatMap.get(ch);
       combinedMap.set(ch, {
         chestNo: ch,
         candidateName: cand.name,
         club: cand.club,
-        lane: fromHeat?.lane || idx + 1,
-        heatNumber: 1,
         qualified: fromHeat ? Boolean(fromHeat.qualified) : false,
       });
     });
 
     heatMap.forEach((p, ch) => {
       if (!combinedMap.has(ch)) {
-        combinedMap.set(ch, { ...p, heatNumber: 1 });
+        combinedMap.set(ch, {
+          chestNo: ch,
+          candidateName: p.candidateName,
+          club: p.club,
+          qualified: Boolean(p.qualified),
+        });
       }
     });
 
-    return Array.from(combinedMap.values())
-      .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
-      .map((p, idx) => ({ ...p, lane: idx + 1 }));
+    return Array.from(combinedMap.values()).sort(
+      (a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)
+    );
   }, [eventHeats, enrolledCandidates, cancelledChestSet]);
 
   // Effective finalists:
   // 1) Saved finalists if already promoted
-  // 2) If event heats exist, qualified participants across all heats (or all merged participants)
+  // 2) If event heats exist, qualified participants (or all merged participants)
   // 3) Enrolled candidates for this event (standard direct final flow)
   const effectiveFinalists: FinalParticipant[] = useMemo(() => {
-    if (savedFinalists.length > 0) return savedFinalists;
+    if (savedFinalists.length > 0) {
+      return [...savedFinalists].sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
+    }
     if (eventHeats.length > 0 && mergedEventParticipants.length > 0) {
       const quals = mergedEventParticipants.filter((p) => p.qualified);
       const list = quals.length > 0 ? quals : mergedEventParticipants;
-      return list.map((p, idx) => ({
-        chestNo: p.chestNo,
+      return list.map((p) => ({
+        chestNo: Number(p.chestNo),
         candidateName: p.candidateName,
         club: p.club,
-        lane: p.lane || idx + 1,
       }));
     }
     if (enrolledCandidates.length > 0) {
-      return enrolledCandidates.map((cand, idx) => ({
-        chestNo: cand.chestNo,
+      return enrolledCandidates.map((cand) => ({
+        chestNo: Number(cand.chestNo),
         candidateName: cand.name,
         club: cand.club,
-        lane: idx + 1,
       }));
     }
     return [];
@@ -306,17 +311,17 @@ export const HitList: React.FC<HitListProps> = ({
     }
   };
 
-  // Track qualified participants across all heats (or optimistic set while typing)
+  // Track qualified participants across all heats (or optimistic set for direct final / while typing)
   const qualifiedParticipants: HeatParticipant[] = useMemo(() => {
     if (isAlreadyPromoted) {
-      return savedFinalists.map((f, i) => ({
-        chestNo: f.chestNo,
-        candidateName: f.candidateName,
-        club: f.club,
-        lane: f.lane || i + 1,
-        heatNumber: 1,
-        qualified: true,
-      }));
+      return [...savedFinalists]
+        .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0))
+        .map((f) => ({
+          chestNo: Number(f.chestNo),
+          candidateName: f.candidateName,
+          club: f.club,
+          qualified: true,
+        }));
     }
 
     if (optimisticQualifiedSet !== null) {
@@ -325,9 +330,17 @@ export const HitList: React.FC<HitListProps> = ({
         .map((p) => ({ ...p, qualified: true }));
     }
 
+    if (!isHitRequired) {
+      if (!showQualifyCheckbox && eventHeats.length === 0) return [];
+      return mergedEventParticipants.map((p) => ({
+        ...p,
+        qualified: eventHeats.length > 0 ? Boolean(p.qualified) : true,
+      }));
+    }
+
     if (eventHeats.length === 0) return [];
     return mergedEventParticipants.filter((p) => p.qualified);
-  }, [isAlreadyPromoted, savedFinalists, optimisticQualifiedSet, eventHeats, mergedEventParticipants]);
+  }, [isAlreadyPromoted, savedFinalists, optimisticQualifiedSet, isHitRequired, showQualifyCheckbox, eventHeats, mergedEventParticipants]);
 
   // Initialize qualifier chest input when switching events
   useEffect(() => {
@@ -433,33 +446,43 @@ export const HitList: React.FC<HitListProps> = ({
       return;
     }
 
-    // Always ensure a single all-at-once heat exists containing ALL enrolled candidates for this event
-    if (eventHeats.length === 0) {
-      const participants: HeatParticipant[] = enrolledCandidates.map((cand, idx) => ({
-        chestNo: cand.chestNo,
-        candidateName: cand.name,
-        club: cand.club,
-        lane: idx + 1,
-        heatNumber: 1,
-        qualified: !isHitRequired ? true : false,
+    if (!isHitRequired) {
+      // Direct final event: do NOT post to the heats table; prepare all chest numbers locally for direct promotion to Final List (results)
+      const allChests = enrolledCandidates.map((c) => Number(c.chestNo)).sort((a, b) => a - b);
+      const nextSet = optimisticQualifiedSet !== null ? optimisticQualifiedSet : new Set(allChests);
+      setOptimisticQualifiedSet(nextSet);
+      if (!hasEditedInputForEventRef.current && !qualifierChestInput.trim()) {
+        setQualifierChestInput(Array.from(nextSet).sort((a, b) => a - b).join(', '));
+      }
+      for (const strayHeat of eventHeats) {
+        await onDeleteHeat(strayHeat.id);
+      }
+    } else {
+      // Hit-required event: maintain a single canonical heat record per event containing all chest numbers as a whole
+      const canonicalId = `heat_evt_${Number(selectedEvtNo)}`;
+      const participants: HeatParticipant[] = mergedEventParticipants.map((p) => ({
+        chestNo: Number(p.chestNo),
+        candidateName: p.candidateName,
+        club: p.club,
+        qualified: Boolean(p.qualified),
       }));
 
-      await onSaveHeat({
-        eventNo: selectedEvtNo,
-        heatNumber: 1,
-        participants,
-        status: 'scheduled',
-      });
-    } else if (
-      eventHeats.length > 1 ||
-      (eventHeats[0]?.participants?.length || 0) < mergedEventParticipants.length
-    ) {
-      await onSaveHeat({
-        ...eventHeats[0],
-        participants: mergedEventParticipants,
-      });
-      for (const extraHeat of eventHeats.slice(1)) {
-        await onDeleteHeat(extraHeat.id);
+      if (
+        eventHeats.length !== 1 ||
+        eventHeats[0]?.id !== canonicalId ||
+        (eventHeats[0]?.participants?.length || 0) < participants.length
+      ) {
+        await onSaveHeat({
+          id: canonicalId,
+          eventNo: Number(selectedEvtNo),
+          participants,
+          status: eventHeats[0]?.status || 'scheduled',
+        });
+        for (const extraHeat of eventHeats) {
+          if (extraHeat.id !== canonicalId) {
+            await onDeleteHeat(extraHeat.id);
+          }
+        }
       }
     }
 
@@ -474,30 +497,32 @@ export const HitList: React.FC<HitListProps> = ({
     }, 120);
   };
 
-  // Persist a specific set of qualified chest numbers onto the event's unified heat
+  // Persist a specific set of qualified chest numbers onto the event's unified heat (only for hit-required events)
   const persistQualifiedChestSet = async (nextSet: Set<number>) => {
-    const participants: HeatParticipant[] = mergedEventParticipants.map((p, idx) => ({
-      ...p,
-      lane: idx + 1,
-      heatNumber: 1,
+    if (!isHitRequired) {
+      // Direct final events keep selection in local state until promoted directly to results
+      return;
+    }
+
+    const canonicalId = `heat_evt_${Number(selectedEvtNo)}`;
+    const participants: HeatParticipant[] = mergedEventParticipants.map((p) => ({
+      chestNo: Number(p.chestNo),
+      candidateName: p.candidateName,
+      club: p.club,
       qualified: nextSet.has(Number(p.chestNo)),
     }));
 
-    if (eventHeats.length > 0) {
-      await onSaveHeat({
-        ...eventHeats[0],
-        participants,
-      });
-      for (const extraHeat of eventHeats.slice(1)) {
+    await onSaveHeat({
+      id: canonicalId,
+      eventNo: Number(selectedEvtNo),
+      participants,
+      status: eventHeats[0]?.status || 'scheduled',
+    });
+
+    for (const extraHeat of eventHeats) {
+      if (extraHeat.id !== canonicalId) {
         await onDeleteHeat(extraHeat.id);
       }
-    } else {
-      await onSaveHeat({
-        eventNo: selectedEvtNo,
-        heatNumber: 1,
-        participants,
-        status: 'scheduled',
-      });
     }
     setOptimisticQualifiedSet(null);
   };
@@ -527,6 +552,12 @@ export const HitList: React.FC<HitListProps> = ({
     }
 
     setOptimisticQualifiedSet(validSet);
+
+    if (!isHitRequired) {
+      latestDesiredSetRef.current = null;
+      return;
+    }
+
     latestDesiredSetRef.current = validSet;
 
     if (qualifierSaveTimerRef.current) {
@@ -542,6 +573,10 @@ export const HitList: React.FC<HitListProps> = ({
   };
 
   const handleQualifierInputBlur = () => {
+    if (!isHitRequired) {
+      latestDesiredSetRef.current = null;
+      return;
+    }
     if (qualifierSaveTimerRef.current && latestDesiredSetRef.current) {
       window.clearTimeout(qualifierSaveTimerRef.current);
       qualifierSaveTimerRef.current = null;
@@ -551,7 +586,7 @@ export const HitList: React.FC<HitListProps> = ({
     }
   };
 
-  // Toggle qualification status for a participant (always saves full merged participant list)
+  // Toggle qualification status for a participant (always saves full merged participant list for hit events)
   const handleToggleQualify = async (chestNo: number) => {
     if (isRankingPrepared) {
       alert(`Event #${selectedEvtNo} ranking has already been prepared and completed. Qualification edits are restricted.`);
@@ -584,19 +619,8 @@ export const HitList: React.FC<HitListProps> = ({
     }
 
     // Keep comma-separated textbox synchronized with row checkbox toggles
-    const existingTokens = qualifierChestInput
-      .split(',')
-      .map((t) => t.trim())
-      .filter((t) => t.length > 0);
-    if (willBeChecked) {
-      if (!existingTokens.some((t) => /^\d+$/.test(t) && Number(t) === chNum)) {
-        existingTokens.push(String(chNum));
-      }
-      setQualifierChestInput(existingTokens.join(', '));
-    } else {
-      const nextTokens = existingTokens.filter((t) => !(/^\d+$/.test(t) && Number(t) === chNum));
-      setQualifierChestInput(nextTokens.join(', '));
-    }
+    const sortedTokens = Array.from(currentQualSet).sort((a, b) => a - b).map(String);
+    setQualifierChestInput(sortedTokens.join(', '));
 
     setShowQualifyCheckbox(true);
     setOptimisticQualifiedSet(currentQualSet);
@@ -629,7 +653,7 @@ export const HitList: React.FC<HitListProps> = ({
       return;
     }
 
-    if (qualifierSaveTimerRef.current && latestDesiredSetRef.current) {
+    if (isHitRequired && qualifierSaveTimerRef.current && latestDesiredSetRef.current) {
       window.clearTimeout(qualifierSaveTimerRef.current);
       qualifierSaveTimerRef.current = null;
       const desired = latestDesiredSetRef.current;
@@ -637,7 +661,16 @@ export const HitList: React.FC<HitListProps> = ({
       await persistQualifiedChestSet(desired);
     }
 
-    onPromoteToFinal(selectedEvtNo, qualifiedParticipants);
+    if (!isHitRequired && eventHeats.length > 0) {
+      for (const strayHeat of eventHeats) {
+        await onDeleteHeat(strayHeat.id);
+      }
+    }
+
+    const sortedQualified = [...qualifiedParticipants].sort(
+      (a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)
+    );
+    onPromoteToFinal(selectedEvtNo, sortedQualified);
   };
 
   const [isDirectPrinting, setIsDirectPrinting] = useState<boolean>(false);

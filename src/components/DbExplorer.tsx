@@ -201,6 +201,10 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
       return [...presentCanonical, ...Array.from(extraKeys)];
     }
 
+    if (activeTable === 'heats') {
+      return ['id', 'eventNo', 'status', 'participants'];
+    }
+
     // For other tables, extract all unique keys in order
     const keys = new Set<string>();
     currentRecords.forEach((r) => {
@@ -945,115 +949,118 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
         {isRawDbExpanded && (
           <div className="p-4 sm:p-6 pt-0 border-t border-slate-100 space-y-4 animate-in fade-in duration-150">
             
-            {/* Top Unified Controls Bar: Table Combo on Left, Search Box with Clear Button, and Actions */}
+            {/* Top Unified Controls Bar: Table Combo, Search Box, Count & View Modes, followed by Add Record / Delete All Row */}
             <div className="pt-4">
-              <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 shadow-2xs">
-                {/* Left Group: Table Combo Box + Search Box with Cross button */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 max-w-2xl">
-                  {/* 1. Combo for Table Names */}
-                  <div className="relative w-full sm:w-60 shrink-0">
-                    <label className="sr-only">Select Database Table</label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-blue-600">
-                        <Table className="w-4 h-4" />
+              <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2.5 shadow-2xs">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                  {/* Left Group: Table Combo Box + Search Box with Cross button */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 max-w-2xl">
+                    {/* 1. Combo for Table Names */}
+                    <div className="relative w-full sm:w-60 shrink-0">
+                      <label className="sr-only">Select Database Table</label>
+                      <div className="relative">
+                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-blue-600">
+                          <Table className="w-4 h-4" />
+                        </div>
+                        <select
+                          value={activeTable}
+                          onChange={(e) => {
+                            setActiveTable(e.target.value as TableId);
+                            setSearchTerm('');
+                            setIsEditingFullJson(false);
+                          }}
+                          className="w-full pl-9 pr-8 py-2 bg-white rounded-lg border border-slate-300 text-xs font-bold text-slate-800 shadow-2xs hover:border-blue-400 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer appearance-none transition-colors"
+                        >
+                          {tables.map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label} ({t.count})
+                            </option>
+                          ))}
+                        </select>
+                        <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-slate-400">
+                          <ChevronDown className="w-4 h-4" />
+                        </div>
                       </div>
-                      <select
-                        value={activeTable}
-                        onChange={(e) => {
-                          setActiveTable(e.target.value as TableId);
-                          setSearchTerm('');
-                          setIsEditingFullJson(false);
-                        }}
-                        className="w-full pl-9 pr-8 py-2 bg-white rounded-lg border border-slate-300 text-xs font-bold text-slate-800 shadow-2xs hover:border-blue-400 focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer appearance-none transition-colors"
-                      >
-                        {tables.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.label} ({t.count})
-                          </option>
-                        ))}
-                      </select>
-                      <div className="absolute inset-y-0 right-0 pr-2.5 flex items-center pointer-events-none text-slate-400">
-                        <ChevronDown className="w-4 h-4" />
-                      </div>
+                    </div>
+
+                    {/* 2. Search Box with Cross (X) icon to clear with one click */}
+                    <div className="relative w-full sm:flex-1">
+                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        placeholder={`Search ${tables.find((t) => t.id === activeTable)?.label || activeTable}...`}
+                        className="w-full pl-9 pr-9 py-2 bg-white rounded-lg border border-slate-300 text-xs font-medium focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs transition-colors"
+                      />
+                      {searchTerm && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchTerm('')}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+                          title="Clear search"
+                          aria-label="Clear search"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* 2. Search Box with Cross (X) icon to clear with one click */}
-                  <div className="relative w-full sm:flex-1">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={searchTerm}
-                      onChange={(e) => setSearchTerm(e.target.value)}
-                      placeholder={`Search ${tables.find((t) => t.id === activeTable)?.label || activeTable}...`}
-                      className="w-full pl-9 pr-9 py-2 bg-white rounded-lg border border-slate-300 text-xs font-medium focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs transition-colors"
-                    />
-                    {searchTerm && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchTerm('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-                        title="Clear search"
-                        aria-label="Clear search"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                  {/* Right Group: Record Count & View Modes */}
+                  <div className="flex items-center gap-2 justify-between md:justify-end flex-wrap">
+                    <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+                      {currentRecords.length} record(s) matching
+                    </span>
+
+                    {activeTable !== 'settings' && (
+                      <div className="flex bg-slate-200/80 p-0.5 rounded-lg border border-slate-200">
+                        <button
+                          onClick={() => setViewMode('table')}
+                          className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                            viewMode === 'table' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <Table className="w-3.5 h-3.5" />
+                          <span>Grid View</span>
+                        </button>
+                        <button
+                          onClick={() => setViewMode('json')}
+                          className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                            viewMode === 'json' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          <Code className="w-3.5 h-3.5" />
+                          <span>Raw JSON</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>
 
-                {/* Right Group: Record Count, Add Record, View Modes */}
-                <div className="flex items-center gap-2 justify-between md:justify-end flex-wrap">
-                  <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-                    {currentRecords.length} record(s) matching
-                  </span>
-
-                  {activeTable !== 'settings' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleStartCreate}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Add Record</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleDeleteAllTable}
-                        disabled={!Array.isArray(data[activeTable]) || data[activeTable].length === 0}
-                        title={`Delete all records in ${tables.find((t) => t.id === activeTable)?.label || activeTable}`}
-                        className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete All</span>
-                      </button>
-                    </>
-                  )}
-
-                  {activeTable !== 'settings' && (
-                    <div className="flex bg-slate-200/80 p-0.5 rounded-lg border border-slate-200">
-                      <button
-                        onClick={() => setViewMode('table')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          viewMode === 'table' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Table className="w-3.5 h-3.5" />
-                        <span>Grid View</span>
-                      </button>
-                      <button
-                        onClick={() => setViewMode('json')}
-                        className={`px-2.5 py-1 rounded-md text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
-                          viewMode === 'json' ? 'bg-white text-blue-600 shadow-xs' : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        <Code className="w-3.5 h-3.5" />
-                        <span>Raw JSON</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
+                {/* Action Row directly below search count label: Add Record (left) & Delete All (right) */}
+                {activeTable !== 'settings' && (
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-slate-200/80">
+                    <button
+                      type="button"
+                      onClick={handleStartCreate}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Add Record</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteAllTable}
+                      disabled={!Array.isArray(data[activeTable]) || data[activeTable].length === 0}
+                      title={`Delete all records in ${tables.find((t) => t.id === activeTable)?.label || activeTable}`}
+                      className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete All</span>
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1464,7 +1471,7 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                       : activeTable === 'clubs'
                       ? `Edit Club: ${editingRecord?.name || editingRecordId}`
                       : activeTable === 'heats'
-                      ? `Edit Heat #${editingRecord?.heatNumber || ''} (Event #${editingRecord?.eventNo || ''})`
+                      ? `Edit Hit List (Event #${editingRecord?.eventNo ?? ''})`
                       : activeTable === 'results'
                       ? `Edit Results (Event #${editingRecord?.eventNo || ''})`
                       : `Edit Record #${editingRecordId} in '${tables.find((t) => t.id === activeTable)?.label || activeTable}'`}
@@ -2003,9 +2010,9 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-800 border-b border-slate-200 pb-2">
                       <Layers className="w-4 h-4 text-blue-600" />
-                      <span>Heat Setup</span>
+                      <span>Hit List Setup (All Chest Numbers Together)</span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Event</label>
                         <select
@@ -2022,15 +2029,6 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1">Heat Number</label>
-                        <input
-                          type="number"
-                          value={editingRecord.heatNumber ?? 1}
-                          onChange={(e) => setEditingRecord({ ...editingRecord, heatNumber: Number(e.target.value) || 1 })}
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
-                        />
-                      </div>
-                      <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Status</label>
                         <select
                           value={editingRecord.status ?? 'scheduled'}
@@ -2045,12 +2043,12 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                     </div>
                   </div>
 
-                  {/* Heat Participants List (User Friendly Table - NO JSON!) */}
+                  {/* Hit List Participants (User Friendly Table - NO JSON!) */}
                   <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
                     <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
                         <Users className="w-4 h-4 text-blue-600" />
-                        <span>Heat Participants</span>
+                        <span>Participants</span>
                         <span className="px-2 py-0.5 rounded-full text-[11px] bg-blue-100 text-blue-700 font-bold">
                           {(editingRecord.participants || []).length} Athletes
                         </span>
@@ -2060,11 +2058,9 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                         onClick={() => {
                           const currentP = Array.isArray(editingRecord.participants) ? [...editingRecord.participants] : [];
                           currentP.push({
-                            lane: currentP.length + 1,
                             chestNo: '',
                             candidateName: '',
                             club: '',
-                            heatNumber: editingRecord.heatNumber || 1,
                             qualified: false,
                             timeRecord: '',
                             remarks: '',
@@ -2081,23 +2077,14 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                     <div className="space-y-2 max-h-64 overflow-y-auto">
                       {(editingRecord.participants || []).length === 0 ? (
                         <div className="p-4 text-center text-xs text-slate-500 bg-white rounded-lg border border-slate-200">
-                          No participants in this heat. Click "Add Participant" above.
+                          No participants in this list. Click "Add Participant" above.
                         </div>
                       ) : (
                         (editingRecord.participants || []).map((p: any, idx: number) => (
                           <div key={idx} className="bg-white p-2.5 rounded-xl border border-slate-200 grid grid-cols-12 gap-2 items-center text-xs">
-                            <div className="col-span-1">
-                              <span className="text-[10px] text-slate-400 block font-bold">Lane</span>
-                              <input
-                                type="number"
-                                value={p.lane ?? idx + 1}
-                                onChange={(e) => {
-                                  const updated = [...editingRecord.participants];
-                                  updated[idx] = { ...p, lane: Number(e.target.value) || 1 };
-                                  setEditingRecord({ ...editingRecord, participants: updated });
-                                }}
-                                className="w-full px-1.5 py-1 bg-slate-50 border border-slate-300 rounded font-bold text-center"
-                              />
+                            <div className="col-span-1 text-center">
+                              <span className="text-[10px] text-slate-400 block font-bold">Sl.</span>
+                              <span className="font-mono font-bold text-slate-600">{idx + 1}</span>
                             </div>
                             <div className="col-span-2">
                               <span className="text-[10px] text-slate-400 block font-bold">Chest #</span>
@@ -2246,7 +2233,6 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                             chestNo: '',
                             candidateName: '',
                             club: '',
-                            lane: currentF.length + 1,
                             resultValue: '',
                             points: currentF.length === 0 ? 5 : currentF.length === 1 ? 3 : currentF.length === 2 ? 1 : 0,
                             remarks: '',

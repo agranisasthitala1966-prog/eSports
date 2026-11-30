@@ -134,6 +134,13 @@ export const ThermalTwoLineRecord: React.FC<ThermalTwoLineRecordProps> = ({
   }
 
   const isJumpRight = rightClassName.includes('thermal-jump-record');
+  const isEvtsCol = rightClassName.includes('thermal-evts-col');
+  const evtsTokens = isEvtsCol
+    ? cleanRight
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
 
   return (
     <div
@@ -143,9 +150,23 @@ export const ThermalTwoLineRecord: React.FC<ThermalTwoLineRecordProps> = ({
       <span
         ref={rightRef}
         className={`float-right text-right pl-1.5 ${isJumpRight ? 'leading-none' : 'leading-tight'} ${rightClassName}`}
-        style={{ float: 'right', ...(isJumpRight ? { lineHeight: 1 } : {}) }}
+        style={{
+          float: 'right',
+          ...(isJumpRight ? { lineHeight: 1 } : {}),
+          ...(isEvtsCol ? { wordBreak: 'normal', overflowWrap: 'normal' } : {}),
+        }}
       >
-        {cleanRight}
+        {isEvtsCol && evtsTokens.length > 0
+          ? evtsTokens.map((tok, idx) => (
+              <React.Fragment key={`${tok}-${idx}`}>
+                <span style={{ whiteSpace: 'nowrap', wordBreak: 'keep-all' }}>
+                  {tok}
+                  {idx < evtsTokens.length - 1 ? ',' : ''}
+                </span>
+                {idx < evtsTokens.length - 1 && <wbr />}
+              </React.Fragment>
+            ))
+          : cleanRight}
       </span>
       <span
         ref={textRef}

@@ -358,6 +358,14 @@ export function buildLiveMeetTicker(
     }
   }
 
+  items.push({
+    key: 'helpline',
+    text: 'App helpline no. 9830780772',
+    isAlert: false,
+    prefix: 'App helpline no. ',
+    phoneDigits: '9830780772',
+  });
+
   const totalChars = items.reduce((sum, item) => sum + item.text.length + 4, 0);
   const durationSec = Math.max(7, Math.min(18, Math.round(6 + totalChars * 0.06)));
 

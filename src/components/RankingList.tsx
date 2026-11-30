@@ -218,7 +218,9 @@ export const RankingList: React.FC<RankingListProps> = ({
   // Eligible pool of finalists: strictly uses the generated finalists from results
   const eligibleFinalists: FinalParticipant[] = useMemo(() => {
     if (currentResult?.finalists && currentResult.finalists.length > 0) {
-      return currentResult.finalists.filter((f) => !cancelledChestSet.has(Number(f.chestNo)));
+      return currentResult.finalists
+        .filter((f) => !cancelledChestSet.has(Number(f.chestNo)))
+        .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
     }
     return [];
   }, [currentResult, cancelledChestSet]);

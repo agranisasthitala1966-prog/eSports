@@ -656,7 +656,7 @@ async function renderReceiptDomToCanvas(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${srcW}" height="${srcH}" viewBox="0 0 ${srcW} ${srcH}">` +
       `<foreignObject x="0" y="0" width="${srcW}" height="${srcH}">` +
       `<div xmlns="http://www.w3.org/1999/xhtml" style="margin:0;padding:0;width:${srcW}px;height:${srcH}px;background:#ffffff;color:#000000;font-family:Arial,'Segoe UI',Helvetica,sans-serif;overflow:visible;">` +
-      `<style>*{box-sizing:border-box;}img{image-rendering:pixelated;}.thermal-ordinal-title{font-weight:400!important;}.thermal-record-clamp-1{display:block!important;width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;}.thermal-record-clamp-2{display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:2!important;line-clamp:2!important;overflow:hidden!important;text-overflow:ellipsis!important;word-break:break-word!important;overflow-wrap:anywhere!important;white-space:normal!important;}</style>` +
+      `<style>*{box-sizing:border-box;}img{image-rendering:pixelated;}.thermal-ordinal-title{font-weight:400!important;}.thermal-record-clamp-1{display:block!important;width:100%!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important;}.thermal-record-clamp-2{display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:2!important;line-clamp:2!important;overflow:hidden!important;text-overflow:ellipsis!important;word-break:break-word!important;overflow-wrap:anywhere!important;white-space:normal!important;}.thermal-evts-col{word-break:normal!important;overflow-wrap:normal!important;}</style>` +
       serializedHtml +
       `</div>` +
       `</foreignObject>` +
@@ -778,6 +778,10 @@ export async function receiptDomToOfflineHtmlBlob(
       word-break: break-word !important;
       overflow-wrap: anywhere !important;
       white-space: normal !important;
+    }
+    .thermal-evts-col {
+      word-break: normal !important;
+      overflow-wrap: normal !important;
     }
     @media print {
       @page { size: auto; margin: 0; }

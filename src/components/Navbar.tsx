@@ -27,10 +27,15 @@ import {
   FileSpreadsheet,
   Sliders,
   RefreshCw,
-  Phone
+  Phone,
+  Download,
+  Tablet,
+  Laptop
 } from 'lucide-react';
 import { SportsMeetSettings, SportEvent, EventResult } from '../types';
 import { QrLinkModal } from './QrLinkModal';
+import { PWAInstallModal } from './PWAInstallModal';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { buildLiveMeetTicker } from '../utils/qualificationRules';
 
 interface NavbarProps {
@@ -95,6 +100,17 @@ export const Navbar: React.FC<NavbarProps> = ({
     if (currentMode !== 'client') return { items: [], durationSec: 18 };
     return buildLiveMeetTicker(settings, events, results);
   }, [currentMode, settings, events, results]);
+  const { isInstallable, isInstalled, isIOS, isAndroid, isInIframe, deviceType, deviceLabel, install } = usePWAInstall();
+  const [showInstallModal, setShowInstallModal] = useState(false);
+  const DeviceInstallIcon = deviceType === 'mobile' ? Smartphone : deviceType === 'tablet' ? Tablet : Laptop;
+
+  const handleInstallClick = async () => {
+    const outcome = await install();
+    if (outcome === 'ios-guide' || outcome === 'manual-guide') {
+      setShowInstallModal(true);
+    }
+  };
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showQrModal, setShowQrModal] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
@@ -477,22 +493,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                         •
                       </span>
                     )}
-                    <span className={item.isAlert ? 'text-red-600 font-extrabold' : 'text-green-700 font-bold'}>
+                    <span className={`inline-flex items-center leading-none ${item.isAlert ? 'text-red-600 font-extrabold' : 'text-green-700 font-bold'}`}>
                       {item.phoneDigits ? (
                         <>
-                          {item.prefix}
+                          <span className="whitespace-pre">{item.prefix}</span>
                           <a
                             href={`tel:${item.phoneDigits}`}
                             title={`Tap to call ${item.phoneDigits}`}
                             aria-label={`Tap to call ${item.phoneDigits}`}
-                            className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded bg-emerald-100/90 hover:bg-emerald-200 active:scale-95 border border-emerald-500/70 text-emerald-900 font-mono font-extrabold leading-none shadow-2xs transition-all cursor-pointer no-underline"
+                            className="inline-flex items-center gap-1 px-1.5 py-0 h-[15px] rounded bg-emerald-100/90 hover:bg-emerald-200 active:scale-95 border border-emerald-500/70 text-emerald-900 font-mono font-extrabold leading-none shadow-2xs transition-all cursor-pointer no-underline"
                           >
                             <Phone className="w-2.5 h-2.5 text-emerald-700 animate-pulse shrink-0" />
-                            <span className="no-underline">
+                            <span className="no-underline leading-none">
                               {item.phoneDigits}
                             </span>
                           </a>
-                          {item.suffix}
+                          {item.suffix && <span className="whitespace-pre">{item.suffix}</span>}
                         </>
                       ) : (
                         item.text
@@ -500,6 +516,29 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </span>
                   </span>
                 ))}
+                {!isInstalled && (
+                  <span className="inline-flex items-center leading-none">
+                    <span className="mx-2.5 text-green-600/50 select-none" aria-hidden="true">
+                      •
+                    </span>
+                    <button
+                      type="button"
+                      id="ticker-install-app-link"
+                      onClick={handleInstallClick}
+                      title={
+                        isInstallable
+                          ? `Install eSports app directly on this ${deviceLabel}`
+                          : `Install eSports app on this ${deviceLabel}`
+                      }
+                      aria-label={`Install eSports app on this ${deviceLabel}`}
+                      className="inline-flex items-center gap-1 px-1.5 py-0 h-[15px] rounded bg-blue-100/90 hover:bg-blue-200 active:scale-95 border border-blue-500/70 text-blue-900 font-bold text-[11px] leading-none shadow-2xs transition-all cursor-pointer"
+                    >
+                      <DeviceInstallIcon className="w-2.5 h-2.5 text-blue-700 shrink-0" />
+                      <Download className="w-2.5 h-2.5 text-blue-700 shrink-0" />
+                      <span className="leading-none whitespace-nowrap">Install App</span>
+                    </button>
+                  </span>
+                )}
               </div>
             </div>
             {onRefreshLiveStatus && (
@@ -781,25 +820,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <Database className="w-4 h-4" />
                 <span>DB Explorer</span>
               </button>
-              {onOpenThermalSetup && (
-                <button
-                  type="button"
-                  id="drawer-thermal-setup-btn"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onOpenThermalSetup();
-                  }}
-                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <Sliders className="w-4 h-4 text-amber-600" />
-                    <span>Thermal Printer Setup</span>
-                  </div>
-                  <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-950">
-                    52mm • 10.5pt
-                  </span>
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -807,6 +827,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* QR Link Modal: In client mode, dedicated Client Enroll QR Code; in server mode, full dual-target QR */}
       <QrLinkModal isOpen={showQrModal} onClose={() => setShowQrModal(false)} mode={currentMode} />
+      <PWAInstallModal
+        isOpen={showInstallModal}
+        onClose={() => setShowInstallModal(false)}
+        isIOS={isIOS}
+        isAndroid={isAndroid}
+        isInIframe={isInIframe}
+        deviceType={deviceType}
+        deviceLabel={deviceLabel}
+      />
     </header>
   );
 };

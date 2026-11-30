@@ -93,15 +93,16 @@ export function generateSportsMeetExcelWorkbook(data: ExcelExportData): XLSX.Wor
   // ----------------------------------------------------
 
   // Build quick lookups for heats and results
-  // Heat participants map: key `${evtNo}_${chestNo}` -> HeatParticipant
-  const heatParticipantsMap = new Map<string, { qualified?: boolean; heatNumber: number }>();
+  // Heat participants map: key `${evtNo}_${chestNo}` -> { qualified?: boolean }
+  const heatParticipantsMap = new Map<string, { qualified?: boolean }>();
   heats.forEach((h) => {
     const evtNo = Number(h.eventNo);
     (h.participants || []).forEach((p) => {
       const chestNo = Number(p.chestNo);
-      heatParticipantsMap.set(`${evtNo}_${chestNo}`, {
-        qualified: Boolean(p.qualified),
-        heatNumber: h.heatNumber,
+      const key = `${evtNo}_${chestNo}`;
+      const prev = heatParticipantsMap.get(key);
+      heatParticipantsMap.set(key, {
+        qualified: Boolean(prev?.qualified || p.qualified),
       });
     });
   });
@@ -483,12 +484,10 @@ export function generateFullDatabaseExcelWorkbook(dbData: {
 
   // 4. Sheet: heats
   const heats = (dbData.heats || []).map((h) => ({
-    id: h.id || '',
+    id: h.id || `heat_evt_${Number(h.eventNo)}`,
     eventNo: Number(h.eventNo),
     eventName: (h.eventName || '').toString().trim(),
-    heatNumber: Number(h.heatNumber) || 1,
-    isFinal: Boolean(h.isFinal),
-    completed: Boolean(h.completed),
+    completed: Boolean(h.completed || h.status === 'completed'),
     participants: JSON.stringify(h.participants || []),
   }));
   const wsHeats = createSafeSheet(heats);
@@ -638,13 +637,11 @@ export function parseDatabaseBackupFromExcel(wb: XLSX.WorkBook): any {
           participants = JSON.parse(h.participants);
         }
       } catch (e) {}
+      const evtNo = Number(h.eventNo);
       return {
-        id: h.id ? String(h.id) : `heat_${Date.now()}_${idx}`,
-        eventNo: Number(h.eventNo),
-        eventName: (h.eventName || '').toString().trim(),
-        heatNumber: Number(h.heatNumber) || 1,
-        isFinal: Boolean(h.isFinal === true || h.isFinal === 'true'),
-        completed: Boolean(h.completed === true || h.completed === 'true'),
+        id: !Number.isNaN(evtNo) ? `heat_evt_${evtNo}` : (h.id ? String(h.id) : `heat_${Date.now()}_${idx}`),
+        eventNo: evtNo,
+        status: Boolean(h.completed === true || h.completed === 'true') ? 'completed' : (h.status || 'scheduled'),
         participants,
       };
     });
@@ -1024,20 +1021,17 @@ export function parseAthletesDataFromExcel(
         (r) => r.hitExplicitFalse || r.awdFlag || r.position !== undefined || (requiresHit && r.finalFlag)
       );
 
-      // Reconstruct a single all-at-once heat if the event uses heats and shows heat/final progression
+      // Reconstruct a single unified hit list record if the event uses heats and shows heat/final progression
       if (requiresHit && hasAnyHeatOrFinalActivity) {
         heats.push({
-          id: `heat_evt_${evtNo}_h1`,
+          id: `heat_evt_${evtNo}`,
           eventNo: evtNo,
-          heatNumber: 1,
-          participants: rowsForEvt.map((r, lIdx) => {
+          participants: rowsForEvt.map((r) => {
             const cand = candidateByChest.get(r.chestNo)!;
             return {
               chestNo: r.chestNo,
               candidateName: cand.name,
               club: cand.club,
-              lane: lIdx + 1,
-              heatNumber: 1,
               qualified: r.finalFlag || r.awdFlag || r.position !== undefined,
               ...(r.hitExplicitFalse ? { remarks: 'Absent' } : {}),
             };
@@ -1055,7 +1049,7 @@ export function parseAthletesDataFromExcel(
         const finalistRows = rowsForEvt.filter(
           (r) => r.finalFlag || r.awdFlag || r.position !== undefined
         );
-        const finalists = finalistRows.map((r, idx) => {
+        const finalists = finalistRows.map((r) => {
           const cand = candidateByChest.get(r.chestNo)!;
           const isSelf = (cand.club || '').trim().toUpperCase() === 'SELF';
           const points = r.position ? (isSelf ? 0 : getRankPoints(r.position)) : 0;
@@ -1063,8 +1057,6 @@ export function parseAthletesDataFromExcel(
             chestNo: r.chestNo,
             candidateName: cand.name,
             club: cand.club,
-            heatNumber: 1,
-            lane: idx + 1,
             ...(r.position ? { position: r.position } : {}),
             points,
             ...(r.jumpRecord ? { jumpRecord: r.jumpRecord, resultValue: r.jumpRecord } : {}),

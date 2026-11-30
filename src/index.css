@@ -94,6 +94,13 @@
   white-space: normal !important;
 }
 
+.receipt .thermal-evts-col,
+.thermal-printable-wrapper .thermal-evts-col,
+.thermal-printable-sheet .thermal-evts-col {
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+}
+
 @media print {
   @page {
     size: auto;

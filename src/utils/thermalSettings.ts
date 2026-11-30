@@ -580,6 +580,13 @@ export function generateThermalPrintCSS(settings: ThermalPrintSettings): string 
         white-space: normal !important;
       }
 
+      .receipt .thermal-evts-col,
+      .thermal-printable-wrapper .thermal-evts-col,
+      .thermal-printable-sheet .thermal-evts-col {
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+      }
+
       .receipt img,
       .thermal-printable-wrapper img,
       .thermal-printable-sheet img {

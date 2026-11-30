@@ -41,6 +41,141 @@ const MAX_PIN_ATTEMPTS = 3;
 const PIN_LOCKOUT_DURATION_MS = 10 * 60 * 1000; // 10 minutes
 const LOCAL_LOCKOUT_KEY = 'esports_pin_lockout';
 
+export function getCanonicalHeatDocId(eventNo: number | string): string {
+  return `heat_evt_${Number(eventNo)}`;
+}
+
+export function getCanonicalResultDocId(eventNo: number | string): string {
+  return `res_evt_${Number(eventNo)}`;
+}
+
+function normalizeHeatParticipant(p: any) {
+  const clean: any = {
+    chestNo: Number(p.chestNo),
+    candidateName: String(p.candidateName || ''),
+    club: String(p.club || ''),
+    qualified: Boolean(p.qualified),
+  };
+  if (p.timeRecord !== undefined && p.timeRecord !== '') clean.timeRecord = p.timeRecord;
+  if (p.remarks !== undefined && p.remarks !== '') clean.remarks = p.remarks;
+  return clean;
+}
+
+function normalizeFinalist(f: any) {
+  const clean: any = {
+    chestNo: Number(f.chestNo),
+    candidateName: String(f.candidateName || ''),
+    club: String(f.club || ''),
+  };
+  if (f.position !== undefined) clean.position = f.position;
+  if (f.resultValue !== undefined && f.resultValue !== '') clean.resultValue = f.resultValue;
+  if (f.jumpRecord !== undefined && f.jumpRecord !== '') clean.jumpRecord = f.jumpRecord;
+  if (f.points !== undefined) clean.points = f.points;
+  if (f.remarks !== undefined && f.remarks !== '') clean.remarks = f.remarks;
+  return clean;
+}
+
+export function deduplicateHeatsByEvent(rawHeats: EventHeat[]): {
+  heats: EventHeat[];
+  duplicateIdsToDelete: string[];
+  needsCanonicalRewrite: EventHeat[];
+} {
+  const byEvent = new Map<number, EventHeat[]>();
+  for (const h of rawHeats) {
+    if (!h || h.eventNo === undefined || h.eventNo === null || Number.isNaN(Number(h.eventNo))) continue;
+    const evtNo = Number(h.eventNo);
+    const list = byEvent.get(evtNo) || [];
+    list.push(h);
+    byEvent.set(evtNo, list);
+  }
+
+  const heats: EventHeat[] = [];
+  const duplicateIdsToDelete: string[] = [];
+  const needsCanonicalRewrite: EventHeat[] = [];
+  const statusRank = (s?: string) => (s === 'completed' ? 3 : s === 'running' ? 2 : 1);
+
+  for (const [evtNo, group] of Array.from(byEvent.entries()).sort((a, b) => a[0] - b[0])) {
+    const canonicalId = getCanonicalHeatDocId(evtNo);
+    const participantMap = new Map<number, any>();
+    let bestStatus: 'scheduled' | 'running' | 'completed' = 'scheduled';
+    let hasCanonical = false;
+
+    for (const h of group) {
+      if (h.id === canonicalId) hasCanonical = true;
+      else if (h.id) duplicateIdsToDelete.push(String(h.id));
+
+      if (statusRank(h.status) > statusRank(bestStatus)) {
+        bestStatus = h.status;
+      }
+
+      for (const p of h.participants || []) {
+        const ch = Number(p.chestNo);
+        if (!ch || Number.isNaN(ch)) continue;
+        const prev = participantMap.get(ch);
+        const normalized = normalizeHeatParticipant(p);
+        participantMap.set(ch, {
+          ...prev,
+          ...normalized,
+          qualified: Boolean(prev?.qualified || normalized.qualified),
+          timeRecord: normalized.timeRecord || prev?.timeRecord,
+          remarks: normalized.remarks || prev?.remarks,
+        });
+      }
+    }
+
+    const participants = Array.from(participantMap.values()).sort(
+      (a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)
+    );
+
+    const canonicalHeat: EventHeat = {
+      id: canonicalId,
+      eventNo: evtNo,
+      participants,
+      status: bestStatus,
+    };
+
+    heats.push(canonicalHeat);
+    if (!hasCanonical || group.length > 1) {
+      needsCanonicalRewrite.push(canonicalHeat);
+    }
+  }
+
+  return { heats, duplicateIdsToDelete, needsCanonicalRewrite };
+}
+
+export function deduplicateResultsByEvent(rawResults: EventResult[]): EventResult[] {
+  const byEvent = new Map<number, EventResult[]>();
+  for (const r of rawResults) {
+    if (!r || r.eventNo === undefined || r.eventNo === null || Number.isNaN(Number(r.eventNo))) continue;
+    const evtNo = Number(r.eventNo);
+    const list = byEvent.get(evtNo) || [];
+    list.push(r);
+    byEvent.set(evtNo, list);
+  }
+
+  const deduped: EventResult[] = [];
+  for (const [evtNo, group] of Array.from(byEvent.entries()).sort((a, b) => a[0] - b[0])) {
+    const canonicalId = getCanonicalResultDocId(evtNo);
+    const canonical = group.find((r) => r.id === canonicalId);
+    const completedItem = group.find((r) => r.completed && (r.finalists || []).some((f) => f.position));
+    const richestItem = group
+      .slice()
+      .sort((a, b) => (b.finalists?.length || 0) - (a.finalists?.length || 0))[0];
+    const chosen = completedItem || canonical || richestItem;
+    if (chosen) {
+      deduped.push({
+        ...chosen,
+        id: canonicalId,
+        eventNo: evtNo,
+        finalists: (chosen.finalists || [])
+          .map(normalizeFinalist)
+          .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)),
+      });
+    }
+  }
+  return deduped;
+}
+
 export interface PinLockoutStatus {
   isLocked: boolean;
   lockedUntil: number | null;
@@ -279,7 +414,8 @@ export const firestoreSync = {
     return onSnapshot(colRef, (snapshot) => {
       const items: EventHeat[] = [];
       snapshot.forEach((d) => items.push({ id: d.id, ...(d.data() as any) }));
-      callback(items);
+      const { heats } = deduplicateHeatsByEvent(items);
+      callback(heats);
     }, (err) => {
       if (!checkAndHandleQuotaError(err)) {
         console.warn('[Firestore] Error subscribing to heats:', err);
@@ -295,7 +431,7 @@ export const firestoreSync = {
     return onSnapshot(colRef, (snapshot) => {
       const items: EventResult[] = [];
       snapshot.forEach((d) => items.push({ id: d.id, ...(d.data() as any) }));
-      callback(items);
+      callback(deduplicateResultsByEvent(items));
     }, (err) => {
       if (!checkAndHandleQuotaError(err)) {
         console.warn('[Firestore] Error subscribing to results:', err);
@@ -962,9 +1098,33 @@ export const firestoreSync = {
   async saveHeat(heat: EventHeat): Promise<EventHeat> {
     assertCloudWritable();
     try {
-      const heatId = heat.id || `heat_${heat.eventNo}_${heat.heatNumber}_${Date.now()}`;
-      const cleanHeat = { ...heat, id: heatId };
+      const evtNo = Number(heat.eventNo);
+      const heatId = !Number.isNaN(evtNo) ? getCanonicalHeatDocId(evtNo) : String(heat.id || `heat_${Date.now()}`);
+      const participants = (heat.participants || [])
+        .map(normalizeHeatParticipant)
+        .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
+      const cleanHeat: EventHeat = {
+        id: heatId,
+        eventNo: evtNo,
+        participants,
+        status: heat.status || 'scheduled',
+      };
       await setDoc(doc(db, HEATS_COL, heatId), sanitizeForFirestore(cleanHeat));
+
+      // Remove any legacy duplicate docs in Firestore heats collection for the same eventNo
+      if (!Number.isNaN(evtNo)) {
+        getDocs(collection(db, HEATS_COL))
+          .then((snap) => {
+            snap.docs.forEach((d) => {
+              const dEvt = Number((d.data() as any)?.eventNo);
+              if (dEvt === evtNo && d.id !== heatId) {
+                deleteDoc(d.ref).catch(() => {});
+              }
+            });
+          })
+          .catch(() => {});
+      }
+
       return cleanHeat;
     } catch (err) {
       checkAndHandleQuotaError(err);
@@ -972,10 +1132,24 @@ export const firestoreSync = {
     }
   },
 
-  async deleteHeat(heatId: string): Promise<{ success: boolean }> {
+  async deleteHeat(heatIdOrEventNo: string): Promise<{ success: boolean }> {
     assertCloudWritable();
     try {
-      await deleteDoc(doc(db, HEATS_COL, heatId));
+      await deleteDoc(doc(db, HEATS_COL, heatIdOrEventNo)).catch(() => {});
+      const snap = await getDocs(collection(db, HEATS_COL)).catch(() => null);
+      if (snap) {
+        for (const d of snap.docs) {
+          const dData = d.data() as any;
+          if (
+            d.id === heatIdOrEventNo ||
+            dData?.id === heatIdOrEventNo ||
+            `heat_evt_${dData?.eventNo}` === heatIdOrEventNo ||
+            String(dData?.eventNo) === String(heatIdOrEventNo)
+          ) {
+            await deleteDoc(d.ref).catch(() => {});
+          }
+        }
+      }
       return { success: true };
     } catch (err) {
       checkAndHandleQuotaError(err);
@@ -986,9 +1160,32 @@ export const firestoreSync = {
   async saveResult(result: EventResult): Promise<EventResult> {
     assertCloudWritable();
     try {
-      const resId = result.id || `res_${result.eventNo}_${Date.now()}`;
-      const cleanRes = { ...result, id: resId };
+      const evtNo = Number(result.eventNo);
+      const resId = !Number.isNaN(evtNo) ? getCanonicalResultDocId(evtNo) : String(result.id || `res_${Date.now()}`);
+      const cleanRes: EventResult = {
+        ...result,
+        id: resId,
+        eventNo: evtNo,
+        finalists: (result.finalists || [])
+          .map(normalizeFinalist)
+          .sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0)),
+      };
       await setDoc(doc(db, RESULTS_COL, resId), sanitizeForFirestore(cleanRes));
+
+      // Remove any legacy duplicate docs in Firestore results collection for the same eventNo
+      if (!Number.isNaN(evtNo)) {
+        getDocs(collection(db, RESULTS_COL))
+          .then((snap) => {
+            snap.docs.forEach((d) => {
+              const dEvt = Number((d.data() as any)?.eventNo);
+              if (dEvt === evtNo && d.id !== resId) {
+                deleteDoc(d.ref).catch(() => {});
+              }
+            });
+          })
+          .catch(() => {});
+      }
+
       return cleanRes;
     } catch (err) {
       checkAndHandleQuotaError(err);
@@ -1647,15 +1844,17 @@ export const firestoreSync = {
         await setDoc(doc(db, CANDIDATES_COL, candId), sanitizeForFirestore({ ...c, id: candId }));
       });
 
-      // Write restored heats
-      await writeBatched(data.heats || [], async (h) => {
-        const heatId = String(h.id || `heat_${h.eventNo}_${h.heatNumber}`);
+      // Write restored heats (deduplicated canonical ID per event, no hitNumber/lane segregation)
+      const { heats: dedupedRestoreHeats } = deduplicateHeatsByEvent(data.heats || []);
+      await writeBatched(dedupedRestoreHeats, async (h) => {
+        const heatId = getCanonicalHeatDocId(h.eventNo);
         await setDoc(doc(db, HEATS_COL, heatId), sanitizeForFirestore({ ...h, id: heatId }));
       });
 
       // Write restored results
-      await writeBatched(data.results || [], async (r) => {
-        const resId = String(r.id || `res_${r.eventNo}`);
+      const dedupedRestoreResults = deduplicateResultsByEvent(data.results || []);
+      await writeBatched(dedupedRestoreResults, async (r) => {
+        const resId = getCanonicalResultDocId(r.eventNo);
         await setDoc(doc(db, RESULTS_COL, resId), sanitizeForFirestore({ ...r, id: resId }));
       });
 
@@ -1787,13 +1986,21 @@ export const firestoreSync = {
       ? { ...INITIAL_SETTINGS, ...(settingsSnap.data() as SportsMeetSettings) }
       : INITIAL_SETTINGS;
 
-    // 4. Heats
-    const heats: EventHeat[] = [];
-    heatsSnap.forEach((d) => heats.push({ id: d.id, ...(d.data() as any) }));
+    // 4. Heats (deduplicated per event, auto-cleaning legacy duplicate docs)
+    const rawHeats: EventHeat[] = [];
+    heatsSnap.forEach((d) => rawHeats.push({ id: d.id, ...(d.data() as any) }));
+    const { heats, duplicateIdsToDelete, needsCanonicalRewrite } = deduplicateHeatsByEvent(rawHeats);
+    if (!isCloudQuotaExceeded && (duplicateIdsToDelete.length > 0 || needsCanonicalRewrite.length > 0)) {
+      Promise.all([
+        ...needsCanonicalRewrite.map((h) => setDoc(doc(db, HEATS_COL, h.id), sanitizeForFirestore(h)).catch(() => {})),
+        ...duplicateIdsToDelete.map((dupId) => deleteDoc(doc(db, HEATS_COL, dupId)).catch(() => {})),
+      ]).catch(() => {});
+    }
 
-    // 5. Results
-    const results: EventResult[] = [];
-    resSnap.forEach((d) => results.push({ id: d.id, ...(d.data() as any) }));
+    // 5. Results (deduplicated per event)
+    const rawResults: EventResult[] = [];
+    resSnap.forEach((d) => rawResults.push({ id: d.id, ...(d.data() as any) }));
+    const results = deduplicateResultsByEvent(rawResults);
 
     // 6. Uploads
     const uploads: ClientUpload[] = [];
@@ -1862,11 +2069,18 @@ export const firestoreSync = {
               docId = item.id ? getClubDocId(String(item.id)) : makeCanonicalClubDocId(regName || String(idx));
               payload = { ...item, id: docId, ...(regName ? { Reg_Club: regName, name: regName } : {}) };
             } else if (colName === RESULTS_COL) {
-              docId = String(item.id || `res_evt_${item.eventNo ?? idx}`);
+              docId = item.eventNo !== undefined ? getCanonicalResultDocId(item.eventNo) : String(item.id || `res_evt_${idx}`);
               payload = { ...item, id: docId };
             } else if (colName === HEATS_COL) {
-              docId = String(item.id || `heat_${item.eventNo ?? 0}_${item.heatNumber ?? idx}`);
-              payload = { ...item, id: docId };
+              docId = item.eventNo !== undefined ? getCanonicalHeatDocId(item.eventNo) : String(item.id || `heat_evt_${idx}`);
+              payload = {
+                id: docId,
+                eventNo: Number(item.eventNo ?? idx),
+                participants: Array.isArray(item.participants)
+                  ? item.participants.map(normalizeHeatParticipant).sort((a: any, b: any) => a.chestNo - b.chestNo)
+                  : [],
+                status: item.status || 'scheduled',
+              };
             } else {
               docId = String(item.id || `${colName}_${Date.now()}_${i + idx}`);
               payload = { ...item, id: docId };

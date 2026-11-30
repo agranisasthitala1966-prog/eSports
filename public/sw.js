@@ -1,13 +1,29 @@
 // eSports Lightweight Service Worker for Reliable Updates & Fast Asset Caching
 const CACHE_NAME = 'esports-shell-__ESPORTS_SW_VERSION__';
 const PRECACHE_URLS = [
-  '/icon.png'
+  '/icon.png',
+  '/pwa-192x192.png',
+  '/pwa-512x512.png',
+  '/pwa-maskable-192x192.png',
+  '/pwa-maskable-512x512.png',
+  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).catch(() => {})
+    caches.open(CACHE_NAME).then(async (cache) => {
+      await cache.addAll(PRECACHE_URLS).catch(() => {});
+      try {
+        const res = await fetch('/', { cache: 'no-store', credentials: 'same-origin' });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && !res.redirected && contentType.includes('text/html')) {
+          await cache.put('/', res.clone());
+        }
+      } catch {
+        // Ignore offline root precache failure during install
+      }
+    }).catch(() => {})
   );
 });
 
@@ -68,7 +84,7 @@ self.addEventListener('fetch', (event) => {
       fetch(event.request.url, { cache: 'no-store', credentials: 'same-origin' })
         .then((networkResponse) => {
           const contentType = networkResponse.headers.get('content-type') || '';
-          if (networkResponse.ok && contentType.includes('text/html')) {
+          if (networkResponse.ok && !networkResponse.redirected && contentType.includes('text/html')) {
             const copy = networkResponse.clone();
             const copyRoot = networkResponse.clone();
             caches.open(CACHE_NAME).then((cache) => {
@@ -80,7 +96,11 @@ self.addEventListener('fetch', (event) => {
           }
           return networkResponse;
         })
-        .catch(() => caches.match(event.request.url).then((m) => m || caches.match('/')))
+        .catch(() =>
+          caches.match(event.request.url)
+            .then((m) => m || caches.match('/'))
+            .then((m) => m || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }))
+        )
     );
     return;
   }

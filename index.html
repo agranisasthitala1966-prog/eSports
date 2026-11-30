@@ -9,13 +9,17 @@
     <meta property="og:description" content="Comprehensive Sports Management System with offline-first candidate enrollment, incremental server sync, event heats, rankings, club-wise reports, and database explorer." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#020617" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/icon.png" />
-    <link rel="apple-touch-icon" href="/icon.png" />
-    <link rel="manifest" href="/manifest.json" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="eSports" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png?v=8" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png?v=8" />
+    <link rel="shortcut icon" type="image/png" href="/pwa-192x192.png?v=8" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=8" />
+    <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Teko:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
@@ -23,38 +27,108 @@
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Teko:wght@500;600;700&display=swap">
     </noscript>
     <style>
-      @keyframes esportsSpin { to { transform: rotate(360deg); } }
-      body { margin: 0; background: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      @keyframes esportsLogoEnter {
+        0% { opacity: 0; transform: scale(0.72) translateY(10px); }
+        65% { opacity: 1; transform: scale(1.06) translateY(-2px); }
+        100% { opacity: 1; transform: scale(1) translateY(0); }
+      }
+      @keyframes esportsLogoFloat {
+        0%, 100% { transform: translateY(0) scale(1); }
+        50% { transform: translateY(-6px) scale(1.03); }
+      }
+      @keyframes esportsPulseRing {
+        0% { transform: scale(0.88); opacity: 0.55; }
+        70% { transform: scale(1.26); opacity: 0; }
+        100% { transform: scale(1.26); opacity: 0; }
+      }
+      @keyframes esportsBarSlide {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(220%); }
+      }
+      html { background: #ffffff; }
+      body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
       #esports-boot-shell {
-        min-height: 100vh;
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 14px;
-        background: #f1f5f9;
+        gap: 16px;
+        background: #ffffff;
         color: #0f172a;
         padding: 24px;
         text-align: center;
+        transition: opacity 0.35s ease, transform 0.35s ease;
       }
-      .esports-boot-spinner {
-        width: 34px;
-        height: 34px;
-        border: 3px solid #cbd5e1;
-        border-top-color: #2563eb;
+      #esports-boot-shell.esports-splash-hiding {
+        opacity: 0;
+        transform: scale(1.02);
+        pointer-events: none;
+      }
+      .esports-splash-logo-wrap {
+        position: relative;
+        width: 116px;
+        height: 116px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: esportsLogoEnter 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .esports-splash-ring {
+        position: absolute;
+        inset: -8px;
         border-radius: 9999px;
-        animation: esportsSpin 0.75s linear infinite;
+        border: 3px solid rgba(230, 178, 69, 0.55);
+        box-shadow: 0 0 24px rgba(37, 99, 235, 0.22);
+        animation: esportsPulseRing 1.6s ease-out infinite;
+      }
+      .esports-splash-logo {
+        width: 112px;
+        height: 112px;
+        object-fit: contain;
+        border-radius: 9999px;
+        filter: drop-shadow(0 10px 22px rgba(15, 23, 42, 0.16));
+        animation: esportsLogoFloat 2.1s ease-in-out 0.45s infinite;
+      }
+      .esports-splash-bar-track {
+        width: 140px;
+        height: 4px;
+        border-radius: 9999px;
+        background: #e2e8f0;
+        overflow: hidden;
+        margin-top: 2px;
+      }
+      .esports-splash-bar-fill {
+        width: 45%;
+        height: 100%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #dc2626, #2563eb, #16a34a);
+        animation: esportsBarSlide 1.15s ease-in-out infinite;
+      }
+      @media print {
+        #esports-boot-shell { display: none !important; }
       }
     </style>
   </head>
   <body class="bg-slate-100 text-slate-900 antialiased min-h-screen">
-    <div id="root">
-      <div id="esports-boot-shell" aria-label="Loading application">
-        <div class="esports-boot-spinner"></div>
-        <div style="font-weight:700;font-size:15px;letter-spacing:-0.01em;color:#0f172a;">eSports Meet Portal</div>
-        <div style="font-size:12px;color:#64748b;">Loading enrollment workspace...</div>
+    <div id="esports-boot-shell" aria-label="Loading application">
+      <div class="esports-splash-logo-wrap">
+        <div class="esports-splash-ring" aria-hidden="true"></div>
+        <img src="/pwa-512x512.png?v=8" alt="eSports Logo" class="esports-splash-logo" />
+      </div>
+      <div>
+        <div style="font-weight:900;font-size:28px;letter-spacing:-0.02em;font-family:Georgia,serif;line-height:1.1;">
+          <span style="color:#ff0000;">e</span><span style="color:#2563eb;">Sports</span>
+        </div>
+        <div style="font-size:12px;font-weight:600;color:#1d4ed8;margin-top:3px;">Sports Management System</div>
+      </div>
+      <div class="esports-splash-bar-track" aria-hidden="true">
+        <div class="esports-splash-bar-fill"></div>
       </div>
     </div>
+    <div id="root"></div>
     <script>
       (function () {
         var recoveredKey = 'esports_chunk_recover_v2';

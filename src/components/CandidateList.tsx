@@ -463,6 +463,65 @@ export const CandidateList: React.FC<CandidateListProps> = ({
     return [...candidates].sort((a, b) => (Number(a.chestNo) || 0) - (Number(b.chestNo) || 0));
   }, [candidates]);
 
+  const { minChestNo, maxChestNo } = useMemo(() => {
+    if (chestWiseCandidates.length === 0) {
+      return { minChestNo: '', maxChestNo: '' };
+    }
+    const validNos = chestWiseCandidates
+      .map((c) => Number(c.chestNo))
+      .filter((n) => !Number.isNaN(n) && n > 0);
+    if (validNos.length === 0) {
+      return {
+        minChestNo: String(Number(chestWiseCandidates[0].chestNo) || 0),
+        maxChestNo: String(Number(chestWiseCandidates[chestWiseCandidates.length - 1].chestNo) || 0),
+      };
+    }
+    return {
+      minChestNo: String(validNos[0]),
+      maxChestNo: String(validNos[validNos.length - 1]),
+    };
+  }, [chestWiseCandidates]);
+
+  const [chestFromInput, setChestFromInput] = useState<string>('');
+  const [chestToInput, setChestToInput] = useState<string>('');
+  const [isCustomChestRange, setIsCustomChestRange] = useState<boolean>(false);
+
+  // Reset range inputs to full starting-to-last chest number whenever modal opens or not customized
+  useEffect(() => {
+    if (showPrintModal) {
+      setIsCustomChestRange(false);
+      setChestFromInput(minChestNo);
+      setChestToInput(maxChestNo);
+    }
+  }, [showPrintModal, minChestNo, maxChestNo]);
+
+  useEffect(() => {
+    if (!isCustomChestRange) {
+      setChestFromInput(minChestNo);
+      setChestToInput(maxChestNo);
+    }
+  }, [minChestNo, maxChestNo, isCustomChestRange]);
+
+  const handleResetChestRange = () => {
+    setIsCustomChestRange(false);
+    setChestFromInput(minChestNo);
+    setChestToInput(maxChestNo);
+  };
+
+  const rangedChestWiseCandidates = useMemo(() => {
+    const fromTrim = chestFromInput.trim();
+    const toTrim = chestToInput.trim();
+    const fromNum = fromTrim !== '' ? Number(fromTrim) : null;
+    const toNum = toTrim !== '' ? Number(toTrim) : null;
+
+    return chestWiseCandidates.filter((c) => {
+      const ch = Number(c.chestNo) || 0;
+      if (fromNum !== null && !Number.isNaN(fromNum) && ch < fromNum) return false;
+      if (toNum !== null && !Number.isNaN(toNum) && ch > toNum) return false;
+      return true;
+    });
+  }, [chestWiseCandidates, chestFromInput, chestToInput]);
+
   // Unsynced candidates calculation
   const unsyncedCandidates = useMemo(() => {
     return candidates.filter(c => !c.synced || c.isDirty);
@@ -644,6 +703,12 @@ export const CandidateList: React.FC<CandidateListProps> = ({
   });
 
   const handleExecutePrint = async () => {
+    if (rangedChestWiseCandidates.length === 0) {
+      setDirectPrintStatus({ message: 'No candidates match the selected chest number range.', type: 'error' });
+      setTimeout(() => setDirectPrintStatus(null), 4000);
+      return;
+    }
+
     if (modalFormat === 'thermal' && (isWebBluetoothSupported() || isMobileClient())) {
       const receiptEl = thermalReceiptRef.current || (document.querySelector('.receipt') as HTMLElement | null);
       setIsDirectPrinting(true);
@@ -672,8 +737,8 @@ export const CandidateList: React.FC<CandidateListProps> = ({
   };
 
   const handleShareWhatsApp = async () => {
-    if (chestWiseCandidates.length === 0) {
-      setDirectPrintStatus({ message: 'No candidate records available to share.', type: 'error' });
+    if (rangedChestWiseCandidates.length === 0) {
+      setDirectPrintStatus({ message: 'No candidate records match the selected chest number range.', type: 'error' });
       setTimeout(() => setDirectPrintStatus(null), 4000);
       return;
     }
@@ -689,7 +754,7 @@ export const CandidateList: React.FC<CandidateListProps> = ({
 
       try {
         const pdfBlob = await generateNameListA4PdfBlob({
-          candidates: chestWiseCandidates,
+          candidates: rangedChestWiseCandidates,
           settings,
           clubs,
         });
@@ -747,15 +812,15 @@ export const CandidateList: React.FC<CandidateListProps> = ({
   };
 
   const renderThermalCandidateList = () => {
-    const totalFees = chestWiseCandidates.reduce((s, c) => s + (Number(c.totalFees) || 0), 0);
-    const totalPaid = chestWiseCandidates.reduce((s, c) => {
+    const totalFees = rangedChestWiseCandidates.reduce((s, c) => s + (Number(c.totalFees) || 0), 0);
+    const totalPaid = rangedChestWiseCandidates.reduce((s, c) => {
       const st = (c.feeStatus || 'Paid').toUpperCase();
       if (!st.includes('UNPAID') && !st.includes('DUE') && !st.includes('EXEMPT') && !st.includes('FREE')) {
         return s + (Number(c.totalFees) || 0);
       }
       return s;
     }, 0);
-    const totalDue = chestWiseCandidates.reduce((s, c) => {
+    const totalDue = rangedChestWiseCandidates.reduce((s, c) => {
       const st = (c.feeStatus || 'Paid').toUpperCase();
       if (st.includes('UNPAID') || st.includes('DUE')) {
         return s + (Number(c.totalFees) || 0);
@@ -795,27 +860,33 @@ export const CandidateList: React.FC<CandidateListProps> = ({
         <div className="w-full border-b border-black mb-1"></div>
 
         <div className="space-y-0 text-black">
-          {chestWiseCandidates.map((c, idx) => {
-            const clubText = c.club ? `(${c.club})` : '';
-            const evtsText = (c.selectedEvents || []).map(Number).sort((a, b) => a - b).join(',');
-            return (
-              <div key={c.id || c.chestNo}>
-                <div className="flex items-start py-0.5 leading-tight">
-                  <span className="w-[2.4em] pr-0.5 text-left font-normal shrink-0">{idx + 1}</span>
-                  <span className="w-[2.3em] text-left font-normal shrink-0 thermal-chest-no">{c.chestNo}</span>
-                  <div className="flex-1 min-w-0 text-left pl-0.5">
-                    <ThermalTwoLineRecord
-                      text={`${c.name} ${clubText}`.trim()}
-                      rightText={evtsText}
-                      rightClassName="max-w-[26%] !pl-1 thermal-record-clamp-2 thermal-evts-col font-normal"
-                      deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
-                    />
+          {rangedChestWiseCandidates.length === 0 ? (
+            <div className="py-3 text-center text-black/70 font-normal">
+              No candidates in chest range.
+            </div>
+          ) : (
+            rangedChestWiseCandidates.map((c, idx) => {
+              const clubText = c.club ? `(${c.club})` : '';
+              const evtsText = (c.selectedEvents || []).map(Number).sort((a, b) => a - b).join(',');
+              return (
+                <div key={c.id || c.chestNo}>
+                  <div className="flex items-start py-0.5 leading-tight">
+                    <span className="w-[2.4em] pr-0.5 text-left font-normal shrink-0">{idx + 1}</span>
+                    <span className="w-[2.3em] text-left font-normal shrink-0 thermal-chest-no">{c.chestNo}</span>
+                    <div className="flex-1 min-w-0 text-left pl-0.5">
+                      <ThermalTwoLineRecord
+                        text={`${c.name} ${clubText}`.trim()}
+                        rightText={evtsText}
+                        rightClassName="max-w-[32%] !pl-1 thermal-record-clamp-2 thermal-evts-col font-normal"
+                        deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
+                      />
+                    </div>
                   </div>
+                  <div className="w-full border-b border-dotted border-black/80"></div>
                 </div>
-                <div className="w-full border-b border-dotted border-black/80"></div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         <div className="w-full mt-1 pt-0.5 font-normal leading-tight text-center text-black break-words">
@@ -1824,15 +1895,17 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                   <button
                     type="button"
                     id="btn-candidate-modal-print"
-                    disabled={isDirectPrinting}
+                    disabled={isDirectPrinting || rangedChestWiseCandidates.length === 0}
                     onClick={handleExecutePrint}
-                    className={`p-2 rounded-lg font-bold flex items-center justify-center transition-all shadow-md cursor-pointer disabled:opacity-60 active:scale-95 shrink-0 ${
+                    className={`p-2 rounded-lg font-bold flex items-center justify-center transition-all shadow-md cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 shrink-0 ${
                       modalFormat === 'thermal'
                         ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                         : 'bg-blue-600 hover:bg-blue-500 text-white'
                     }`}
                     title={
-                      isDirectPrinting
+                      rangedChestWiseCandidates.length === 0
+                        ? 'No candidates match the selected chest number range'
+                        : isDirectPrinting
                         ? 'Printing...'
                         : modalFormat === 'thermal'
                         ? 'Print directly to thermal printer'
@@ -1851,13 +1924,15 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                   <button
                     type="button"
                     id="btn-candidate-modal-whatsapp"
-                    disabled={isSharingWhatsApp}
+                    disabled={isSharingWhatsApp || rangedChestWiseCandidates.length === 0}
                     onClick={handleShareWhatsApp}
-                    className={`p-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer shrink-0 ${
+                    className={`p-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white flex items-center justify-center transition-all shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
                       isSharingWhatsApp ? 'opacity-60 cursor-wait' : ''
                     }`}
                     title={
-                      modalFormat === 'a4'
+                      rangedChestWiseCandidates.length === 0
+                        ? 'No candidates match the selected chest number range'
+                        : modalFormat === 'a4'
                         ? 'Share Name List A4 Report via WhatsApp (PDF)'
                         : 'Share Name List Thermal Report via WhatsApp (Offline HTML)'
                     }
@@ -1871,6 +1946,70 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Row 3: Chest No. Range Filter for Printing */}
+              {chestWiseCandidates.length > 0 && (
+                <div className="w-full bg-slate-800/80 border border-slate-700/80 rounded-lg px-2.5 py-2 flex flex-col gap-1.5 text-xs">
+                  {/* Line 1: "Chest No. Range:" on Left | Reset & "Showing X of Y" on Right */}
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 shrink-0">
+                      Chest No. Range:
+                    </span>
+                    <div className="flex items-center gap-2 ml-auto shrink-0">
+                      {(isCustomChestRange && (chestFromInput !== minChestNo || chestToInput !== maxChestNo)) && (
+                        <button
+                          type="button"
+                          onClick={handleResetChestRange}
+                          className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 font-semibold text-[10px] transition-colors cursor-pointer"
+                          title="Reset to all chest numbers"
+                        >
+                          Reset
+                        </button>
+                      )}
+                      <div className="text-[11px] font-semibold text-slate-300 whitespace-nowrap">
+                        Showing{' '}
+                        <span className={rangedChestWiseCandidates.length === 0 ? 'text-rose-400 font-bold' : 'text-blue-300 font-bold'}>
+                          {rangedChestWiseCandidates.length}
+                        </span>{' '}
+                        of {chestWiseCandidates.length}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Line 2: 2 Text Boxes Justify-Aligned with Above Line */}
+                  <div className="flex items-center justify-between gap-2 w-full">
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={minChestNo || undefined}
+                      max={maxChestNo || undefined}
+                      value={chestFromInput}
+                      onChange={(e) => {
+                        setIsCustomChestRange(true);
+                        setChestFromInput(e.target.value);
+                      }}
+                      placeholder={minChestNo}
+                      aria-label="Starting Chest Number"
+                      className="flex-1 min-w-0 bg-slate-950 border border-slate-600 focus:border-blue-400 rounded-md px-2.5 py-1 text-xs font-bold text-white text-center focus:outline-none"
+                    />
+                    <span className="text-slate-400 font-semibold text-[11px] shrink-0 px-1">to</span>
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      min={minChestNo || undefined}
+                      max={maxChestNo || undefined}
+                      value={chestToInput}
+                      onChange={(e) => {
+                        setIsCustomChestRange(true);
+                        setChestToInput(e.target.value);
+                      }}
+                      placeholder={maxChestNo}
+                      aria-label="Ending Chest Number"
+                      className="flex-1 min-w-0 bg-slate-950 border border-slate-600 focus:border-blue-400 rounded-md px-2.5 py-1 text-xs font-bold text-white text-center focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Status Alert Banner */}
               {directPrintStatus && (
@@ -1966,33 +2105,41 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                       </tr>
                     </thead>
                     <tbody>
-                      {chestWiseCandidates.map((cand, idx) => {
-                        const isDue = (cand.feeStatus || '').toUpperCase().includes('DUE') || (cand.feeStatus || '').toUpperCase().includes('UNPAID');
-                        const eventsStr = (cand.selectedEvents || []).map(Number).sort((a, b) => a - b).join(',');
-                        const clubStr = cand.club ? `(${cand.club})` : '';
-                        const amountStr = `₹ ${Number(cand.totalFees || 0).toFixed(2)} (${isDue ? 'D' : 'P'})`;
+                      {rangedChestWiseCandidates.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-8 px-3 text-center text-sm text-gray-500 font-sans">
+                            No candidates found in chest number range ({chestFromInput || '—'} to {chestToInput || '—'}).
+                          </td>
+                        </tr>
+                      ) : (
+                        rangedChestWiseCandidates.map((cand, idx) => {
+                          const isDue = (cand.feeStatus || '').toUpperCase().includes('DUE') || (cand.feeStatus || '').toUpperCase().includes('UNPAID');
+                          const eventsStr = (cand.selectedEvents || []).map(Number).sort((a, b) => a - b).join(',');
+                          const clubStr = cand.club ? `(${cand.club})` : '';
+                          const amountStr = `₹ ${Number(cand.totalFees || 0).toFixed(2)} (${isDue ? 'D' : 'P'})`;
 
-                        return (
-                          <tr key={cand.id || cand.chestNo} className="border-b border-gray-200 text-sm text-black">
-                            <td className="py-0.5 px-2 text-center font-normal text-black w-12 leading-tight">
-                              {idx + 1}
-                            </td>
-                            <td className="py-0.5 px-3 text-center font-bold text-black w-16 leading-tight">
-                              {cand.chestNo}
-                            </td>
-                            <td className="py-0.5 px-3 text-left font-normal text-black leading-tight">
-                              <span className="uppercase font-normal">{cand.name}</span>
-                              {clubStr && <span className="ml-2 font-normal"> {clubStr}</span>}
-                            </td>
-                            <td className="py-0.5 px-3 text-left font-normal text-black w-32 leading-tight">
-                              {eventsStr || '—'}
-                            </td>
-                            <td className="py-0.5 px-3 text-left font-normal text-black w-36 whitespace-nowrap leading-tight">
-                              {amountStr}
-                            </td>
-                          </tr>
-                        );
-                      })}
+                          return (
+                            <tr key={cand.id || cand.chestNo} className="border-b border-gray-200 text-sm text-black">
+                              <td className="py-0.5 px-2 text-center font-normal text-black w-12 leading-tight">
+                                {idx + 1}
+                              </td>
+                              <td className="py-0.5 px-3 text-center font-bold text-black w-16 leading-tight">
+                                {cand.chestNo}
+                              </td>
+                              <td className="py-0.5 px-3 text-left font-normal text-black leading-tight">
+                                <span className="uppercase font-normal">{cand.name}</span>
+                                {clubStr && <span className="ml-2 font-normal"> {clubStr}</span>}
+                              </td>
+                              <td className="py-0.5 px-3 text-left font-normal text-black w-32 leading-tight">
+                                {eventsStr || '—'}
+                              </td>
+                              <td className="py-0.5 px-3 text-left font-normal text-black w-36 whitespace-nowrap leading-tight">
+                                {amountStr}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>

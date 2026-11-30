@@ -434,6 +434,64 @@ function wrapEventTitle(title: string, maxLen: number = 30): string[] {
 }
 
 /**
+ * Wraps comma-separated event numbers onto at most 2 lines ONLY when needed,
+ * never splitting an individual event number (e.g. "12" stays intact on line 1 or line 2).
+ */
+function wrapCommaSeparatedEvents(
+  rawEv: string,
+  slotWidth: number
+): { evLine1: string; evLine2: string } {
+  const tokens = rawEv
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length === 0) return { evLine1: '', evLine2: '' };
+
+  const fullStr = tokens.join(',');
+  if (fullStr.length <= slotWidth || tokens.length === 1) {
+    return { evLine1: fullStr, evLine2: '' };
+  }
+
+  const line1Tokens: string[] = [];
+  let idx = 0;
+  while (idx < tokens.length) {
+    const candidateTokens = [...line1Tokens, tokens[idx]];
+    const isLastOverall = idx === tokens.length - 1;
+    const candidateStr = candidateTokens.join(',') + (isLastOverall ? '' : ',');
+    if (candidateStr.length <= slotWidth || line1Tokens.length === 0) {
+      line1Tokens.push(tokens[idx]);
+      idx++;
+      if (candidateStr.length > slotWidth) break;
+    } else {
+      break;
+    }
+  }
+
+  const remainingTokens = tokens.slice(idx);
+  if (remainingTokens.length === 0) {
+    return { evLine1: line1Tokens.join(','), evLine2: '' };
+  }
+
+  const evLine1 = line1Tokens.join(',') + ',';
+  const remainingStr = remainingTokens.join(',');
+  if (remainingStr.length <= slotWidth) {
+    return { evLine1, evLine2: remainingStr };
+  }
+
+  const line2Tokens: string[] = [];
+  for (const tok of remainingTokens) {
+    const candidate = [...line2Tokens, tok].join(',') + '...';
+    if (candidate.length <= slotWidth || line2Tokens.length === 0) {
+      line2Tokens.push(tok);
+    } else {
+      break;
+    }
+  }
+  const evLine2 = line2Tokens.join(',') + '...';
+  return { evLine1, evLine2 };
+}
+
+/**
  * Builds ESC/POS bytes from a `.receipt` DOM element or raw data
  * formatted precisely according to the user's 58mm thermal printer settings.
  */
@@ -626,15 +684,7 @@ export async function buildEscPosFromReceiptElement(
         const evSlotWidth = Math.min(10, Math.max(6, rawEv.length));
         const maxNameLine1 = Math.max(8, lineWidth - 5 - evSlotWidth - 1);
 
-        let evLine1 = rawEv;
-        let evLine2 = '';
-        if (rawEv.length > evSlotWidth) {
-          evLine1 = rawEv.slice(0, evSlotWidth);
-          const evRest = rawEv.slice(evSlotWidth);
-          evLine2 = evRest.length > evSlotWidth
-            ? evRest.slice(0, Math.max(1, evSlotWidth - 3)) + '...'
-            : evRest;
-        }
+        const { evLine1, evLine2 } = wrapCommaSeparatedEvents(rawEv, evSlotWidth);
 
         const maxNameLine2 = evLine2 ? maxNameLine1 : Math.max(10, lineWidth - 5);
         let nameLine1 = rawNameText;
@@ -711,7 +761,7 @@ export async function buildEscPosFromReceiptElement(
   // =========================================================================
   // CASE C: CANDIDATE LIST (Name list)
   // =========================================================================
-  else if (receiptText.includes('Name list') || receiptText.includes('--- Name list ---')) {
+  else if (/name\s*list/i.test(receiptText)) {
     encoder.setAlign('center');
     encoder.setBold(true);
     encoder.line('--- Name list ---');
@@ -732,19 +782,11 @@ export async function buildEscPosFromReceiptElement(
       const sl = (slEl?.textContent?.trim() || `${idx + 1}`).padEnd(3, ' ').slice(0, 3) + '  ';
       const ch = (chEl?.textContent?.trim() || '---').padEnd(3, ' ').slice(0, 3) + ' ';
       const rawEv = (evEl?.textContent?.trim() || '').replace(/\s+/g, ' ');
-      const evSlotWidth = Math.min(8, Math.max(4, rawEv.length));
+      const evSlotWidth = Math.min(9, Math.max(4, rawEv.length));
       const maxNameLine1 = Math.max(8, lineWidth - 9 - evSlotWidth - 1);
       const rawName = (nameEl?.textContent?.trim() || '').replace(/\s+/g, ' ').toUpperCase();
 
-      let evLine1 = rawEv;
-      let evLine2 = '';
-      if (rawEv.length > evSlotWidth) {
-        evLine1 = rawEv.slice(0, evSlotWidth);
-        const evRest = rawEv.slice(evSlotWidth);
-        evLine2 = evRest.length > evSlotWidth
-          ? evRest.slice(0, Math.max(1, evSlotWidth - 3)) + '...'
-          : evRest;
-      }
+      const { evLine1, evLine2 } = wrapCommaSeparatedEvents(rawEv, evSlotWidth);
 
       const maxNameLine2 = evLine2 ? maxNameLine1 : Math.max(10, lineWidth - 9);
       let nameLine1 = rawName;

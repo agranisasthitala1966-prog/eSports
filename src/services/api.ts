@@ -1,5 +1,11 @@
 import { SportEvent, Candidate, Club, SportsMeetSettings, EventHeat, EventResult, DatabaseDump, ClientUpload } from '../types';
-import { firestoreSync, sanitizeForFirestore, isFirestoreQuotaExhausted } from './firestoreSync';
+import {
+  firestoreSync,
+  sanitizeForFirestore,
+  isFirestoreQuotaExhausted,
+  deduplicateHeatsByEvent,
+  deduplicateResultsByEvent,
+} from './firestoreSync';
 import { clientStorage } from './clientStorage';
 import { collection, getDocs, getDocsFromServer, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db } from './firebase';
@@ -744,7 +750,7 @@ export const api = {
       const snap = await getDocsFromServer(collection(db, 'heats')).catch(() => getDocs(collection(db, 'heats')));
       const items: EventHeat[] = [];
       snap.forEach((d) => items.push({ id: d.id, ...(d.data() as any) }));
-      return items;
+      return deduplicateHeatsByEvent(items).heats;
     } catch {}
     const res = await fetch(`${API_BASE}/heats`);
     if (!res.ok) throw new Error('Failed to fetch heats');
@@ -752,19 +758,23 @@ export const api = {
   },
 
   async saveHeat(heat: Partial<EventHeat>): Promise<EventHeat> {
+    const evtNo = Number(heat.eventNo);
+    const canonicalHeat: Partial<EventHeat> = !Number.isNaN(evtNo)
+      ? { ...heat, id: `heat_evt_${evtNo}`, eventNo: evtNo }
+      : heat;
     try {
-      const saved = await firestoreSync.saveHeat(heat as EventHeat);
+      const saved = await firestoreSync.saveHeat(canonicalHeat as EventHeat);
       fetch(`${API_BASE}/heats`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(heat),
+        body: JSON.stringify(saved),
       }).catch(() => {});
       return saved;
     } catch {
       const res = await fetch(`${API_BASE}/heats`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(heat),
+        body: JSON.stringify(canonicalHeat),
       });
       if (!res.ok) throw new Error('Failed to save heat');
       const data = await res.json();
@@ -785,7 +795,7 @@ export const api = {
       const snap = await getDocsFromServer(collection(db, 'results')).catch(() => getDocs(collection(db, 'results')));
       const items: EventResult[] = [];
       snap.forEach((d) => items.push({ id: d.id, ...(d.data() as any) }));
-      return items;
+      return deduplicateResultsByEvent(items);
     } catch {}
     const res = await fetch(`${API_BASE}/results`);
     if (!res.ok) throw new Error('Failed to fetch results');
@@ -793,19 +803,23 @@ export const api = {
   },
 
   async saveResult(result: Partial<EventResult>): Promise<EventResult> {
+    const evtNo = Number(result.eventNo);
+    const canonicalResult: Partial<EventResult> = !Number.isNaN(evtNo)
+      ? { ...result, id: `res_evt_${evtNo}`, eventNo: evtNo }
+      : result;
     try {
-      const saved = await firestoreSync.saveResult(result as EventResult);
+      const saved = await firestoreSync.saveResult(canonicalResult as EventResult);
       fetch(`${API_BASE}/results`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(result),
+        body: JSON.stringify(saved),
       }).catch(() => {});
       return saved;
     } catch {
       const res = await fetch(`${API_BASE}/results`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(result),
+        body: JSON.stringify(canonicalResult),
       });
       if (!res.ok) throw new Error('Failed to save result');
       const data = await res.json();
@@ -1011,13 +1025,14 @@ export const api = {
   },
 
   async createRawRow(table: string, data: any): Promise<any> {
+    let payloadToSend = data;
     try {
       if (table === 'candidates') {
         await firestoreSync.saveCandidate(data);
       } else if (table === 'heats') {
-        await firestoreSync.saveHeat(data);
+        payloadToSend = await firestoreSync.saveHeat(data);
       } else if (table === 'results') {
-        await firestoreSync.saveResult(data);
+        payloadToSend = await firestoreSync.saveResult(data);
       } else if (table === 'settings') {
         await firestoreSync.saveSettings(data);
       } else if (table === 'events') {
@@ -1041,21 +1056,22 @@ export const api = {
     const res = await fetch(`${API_BASE}/db/raw/${table}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data),
+      body: JSON.stringify(payloadToSend),
     });
     if (!res.ok) throw new Error(`Failed to create row in ${table}`);
     return res.json();
   },
 
   async updateRawRow(table: string, id: string, data: any): Promise<any> {
+    let payloadToSend = data;
     // 1. Sync to Cloud Firestore first so live subscriptions & future fetches reflect the edit
     try {
       if (table === 'candidates') {
         await firestoreSync.saveCandidate({ ...data, id: data.id || id });
       } else if (table === 'heats') {
-        await firestoreSync.saveHeat({ ...data, id: data.id || id });
+        payloadToSend = await firestoreSync.saveHeat({ ...data, id: data.id || id });
       } else if (table === 'results') {
-        await firestoreSync.saveResult({ ...data, id: data.id || id });
+        payloadToSend = await firestoreSync.saveResult({ ...data, id: data.id || id });
       } else if (table === 'settings') {
         await firestoreSync.saveSettings(data);
       } else if (table === 'events') {

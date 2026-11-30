@@ -54,8 +54,8 @@ export interface HeatParticipant {
   chestNo: number;
   candidateName: string;
   club: string;
-  lane: number;
-  heatNumber: number;
+  lane?: number;
+  heatNumber?: number;
   qualified?: boolean;
   timeRecord?: string;
   remarks?: string;
@@ -64,7 +64,7 @@ export interface HeatParticipant {
 export interface EventHeat {
   id: string;
   eventNo: number;
-  heatNumber: number;
+  heatNumber?: number;
   participants: HeatParticipant[];
   status: 'scheduled' | 'running' | 'completed';
 }
@@ -73,7 +73,7 @@ export interface FinalParticipant {
   chestNo: number;
   candidateName: string;
   club: string;
-  lane: number;
+  lane?: number;
   position?: number;
   resultValue?: string;
   jumpRecord?: string;
