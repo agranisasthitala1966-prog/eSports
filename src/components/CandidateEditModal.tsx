@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Candidate, SportEvent, Club, EventHeat, EventResult } from '../types';
-import { parseHeightToInches, isClubAllowedForEvent0 } from '../utils/heightRules';
+import { parseHeightToInches, isClubAllowedForEvent0, getEligibleEventsForEdit } from '../utils/heightRules';
 import { 
   getCandidateRestrictionStatus, 
   getCandidateEditRestrictedMessage 
@@ -116,73 +116,11 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
   };
 
   // Eligible events for multi-select list box:
-  // 1. Keeping Event no 15 ("GO AS YOU LIKE") available for all candidates.
-  // 2. When combo value of Height & Gender both is "ALL", enable selection ONLY for Event no 15.
-  // 3. Ensuring selected and higher events are available under selected gender only.
-  // 4. Cross-gender events (e.g. Children and Boys / Children and Girls / Girls and Boys) CANNOT be selected.
+  // Selected (Height, Gender) combination must exactly match an entry in the event master table.
+  // When Height=ALL & Gender=BOYS/GIRLS/CHILDRENS, or Height=4'-2" & Gender=ALL, returns [].
   const eligibleEditEvents = useMemo(() => {
-    const isBothAll = (!editHeight || editHeight === 'ALL') && (!editGender || editGender === 'ALL');
-
-    // Rule: "Here when combo value of Height & Gender both is "ALL" the enable selection only for Event no 15."
-    if (isBothAll) {
-      return events.filter(evt => Number(evt.Evt_No) === 15);
-    }
-
-    const targetGender = criteriaGenderDisplay; // 'BOYS' | 'GIRLS' | 'CHILDRENS' | 'ALL'
-    const candidateInches = parseHeightToInches(editHeight);
-
-    // Rule: if selected height & gender does not match any event in master list under the same gender,
-    // only Event #15 is eligible for selection
-    const isHeightSet = editHeight && editHeight !== 'ALL';
-    const isGenderSet = targetGender && targetGender !== 'ALL';
-    if (isHeightSet && isGenderSet) {
-      const hasMatchingEventInMaster = events.some(e => {
-        const eGenderUpper = (e.Gender || '').toUpperCase();
-        if (eGenderUpper !== targetGender) return false;
-        if (e.Height === 'ALL') return false;
-        return parseHeightToInches(e.Height) === candidateInches;
-      });
-      if (!hasMatchingEventInMaster) {
-        return events.filter(e => Number(e.Evt_No) === 15);
-      }
-    }
-
-    return events.filter(evt => {
-      const evtNo = Number(evt.Evt_No);
-
-      // Event #15 is open for all candidates
-      if (evtNo === 15) return true;
-
-      // Gender check: strictly under selected gender (no cross-gender)
-      if (targetGender && targetGender !== 'ALL') {
-        const evtGenderUpper = (evt.Gender || '').toUpperCase();
-        if (evtGenderUpper !== targetGender) {
-          return false;
-        }
-      }
-
-      // Height check: only selected and higher events under same gender
-      if (editHeight && editHeight !== 'ALL') {
-        if (evt.Height !== 'ALL') {
-          const eventInches = parseHeightToInches(evt.Height);
-          if (eventInches < candidateInches) {
-            return false;
-          }
-        }
-      }
-
-      return true;
-    }).sort((a, b) => {
-      const numA = Number(a.Evt_No);
-      const numB = Number(b.Evt_No);
-      if (numA === 15) return 1;
-      if (numB === 15) return -1;
-      const hA = parseHeightToInches(a.Height);
-      const hB = parseHeightToInches(b.Height);
-      if (hA !== hB) return hA - hB;
-      return numA - numB;
-    });
-  }, [events, criteriaGenderDisplay, editHeight, editGender]);
+    return getEligibleEventsForEdit(editHeight, criteriaGenderDisplay, events);
+  }, [events, criteriaGenderDisplay, editHeight]);
 
   // Toggle selection in event multi-select modal:
   // Prevents multiple gendered events (only higher events under same gender + event 15 allowed)
@@ -276,7 +214,7 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
         }
       }
 
-      const targetClub = editClub.trim().toUpperCase() || (mode === 'server' ? 'SELF' : (candidate.club || 'Independent'));
+      const targetClub = editClub.trim().toUpperCase() || (mode === 'server' ? 'SELF' : ((candidate.club || '').trim().toUpperCase() || 'SELF'));
 
       const updated: Candidate = {
         ...candidate,
@@ -537,7 +475,7 @@ export const CandidateEditModal: React.FC<CandidateEditModalProps> = ({
             <div className="flex-1 overflow-y-auto py-3 space-y-2.5 pr-1">
               {eligibleEditEvents.length === 0 ? (
                 <div className="text-center py-10 text-neutral-400 text-xs">
-                  No events found matching criteria ({criteriaGenderDisplay} • {editHeight || 'ALL'} & higher).
+                  No events match ({criteriaGenderDisplay} • {editHeight || 'ALL'}) in Event Master.
                 </div>
               ) : (
                 eligibleEditEvents.map((evt) => {

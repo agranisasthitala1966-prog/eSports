@@ -149,6 +149,10 @@ export default function App() {
   const [mode, setMode] = useState<'client' | 'server'>('client');
   const [activeTab, setActiveTab] = useState<string>('enroll');
   const [candidatesReturnTab, setCandidatesReturnTab] = useState<string>('enroll');
+  const activeTabRef = useRef<string>(activeTab);
+  activeTabRef.current = activeTab;
+  const candidatesReturnTabRef = useRef<string>(candidatesReturnTab);
+  candidatesReturnTabRef.current = candidatesReturnTab;
 
   // Core Data - initialized from local storage cache for instant 0ms first paint on mobile
   const [candidates, setCandidates] = useState<Candidate[]>(() => {
@@ -813,6 +817,17 @@ export default function App() {
     window.addEventListener('keydown', ensureActivatedGuard, { capture: true, passive: true });
 
     const handlePopState = () => {
+      // Single mobile back press while Candidate edit/view window is open closes it immediately
+      if (activeTabRef.current === 'candidates') {
+        if (exitRearmTimerRef.current !== null) {
+          window.clearTimeout(exitRearmTimerRef.current);
+          exitRearmTimerRef.current = null;
+        }
+        exitArmedUntilRef.current = 0;
+        setActiveTab(candidatesReturnTabRef.current);
+        return;
+      }
+
       const now = Date.now();
       const st = (window.history.state || {}) as Record<string, unknown>;
       const sameBoot = st.__bootId === bootId;
@@ -859,11 +874,33 @@ export default function App() {
     };
   }, []);
 
+  // Push/clean up a dedicated history entry for the Candidate edit window so one mobile Back press closes it
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const bootId = exitBootIdRef.current;
+    try {
+      const st = (window.history.state || {}) as Record<string, unknown>;
+      if (activeTab === 'candidates') {
+        if (!(st.__bootId === bootId && st.__candidateWindow === true)) {
+          window.history.pushState(
+            { ...st, __bootId: bootId, __exitBase: false, __exitGuard: true, __activated: true, __candidateWindow: true },
+            '',
+            window.location.href
+          );
+        }
+      } else if (st.__bootId === bootId && st.__candidateWindow === true) {
+        window.history.back();
+      }
+    } catch {
+      // ignore history errors if sandboxed
+    }
+  }, [activeTab]);
+
   // Suggested next chest or record number
   const suggestedChestNo = useMemo(() => {
     if (mode === 'client') {
-      const clientClubName = localStorage.getItem('esports_client_club_name') || 'SASTHITALA AGRANI';
-      const pool = candidates.filter(c => !clientClubName || (c.club || '').trim().toUpperCase() === clientClubName.trim().toUpperCase());
+      const clientClubName = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase() || 'SELF';
+      const pool = candidates.filter(c => (c.club || 'SELF').trim().toUpperCase() === clientClubName);
       const used = new Set<number>();
       pool.forEach(c => {
         const num = Number(c.localRecordNo || c.chestNo);
@@ -906,8 +943,9 @@ export default function App() {
       setCandidateToEdit(null);
 
       // Club name & mobile are held on the pending upload request until server approval.
-      const effectiveClubMobile = (clubMobile || sessionStorage.getItem('esports_client_club_mobile') || '').trim();
-      const clientClubName = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || savedCandidate.club || 'SASTHITALA AGRANI').trim();
+      const effectiveClubMobile = (clubMobile || localStorage.getItem('esports_client_club_mobile') || sessionStorage.getItem('esports_client_club_mobile') || '').trim();
+      const storedClientClub = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase();
+      const clientClubName = storedClientClub || (savedCandidate.club || '').trim().toUpperCase() || 'SELF';
 
       // 2. Auto-submit immediately to Server Pending Queue
       // Ensures client's submitted data is instantly available in server's pending list!
@@ -1116,8 +1154,9 @@ export default function App() {
       }
 
       // Read club name and mobile from client storage (club is registered on server only upon approval)
-      const clientClubName = localStorage.getItem('esports_client_club_name') || toUpload[0]?.club || 'SASTHITALA AGRANI';
-      const clientClubMobile = (sessionStorage.getItem('esports_client_club_mobile') || (toUpload.find((c: any) => Boolean(c.clubMobile)) as any)?.clubMobile || '').trim();
+      const storedClientClub = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase();
+      const clientClubName = storedClientClub || (toUpload[0]?.club || '').trim().toUpperCase() || 'SELF';
+      const clientClubMobile = (localStorage.getItem('esports_client_club_mobile') || sessionStorage.getItem('esports_client_club_mobile') || (toUpload.find((c: any) => Boolean(c.clubMobile)) as any)?.clubMobile || '').trim();
 
       // Submit upload batch to server staging area
       const res = await api.submitUpload({
@@ -1168,8 +1207,9 @@ export default function App() {
         return;
       }
 
-      const clientClubName = localStorage.getItem('esports_client_club_name') || allLocal[0]?.club || 'SASTHITALA AGRANI';
-      const clientClubMobile = (sessionStorage.getItem('esports_client_club_mobile') || (allLocal.find((c: any) => Boolean(c.clubMobile)) as any)?.clubMobile || '').trim();
+      const storedClientClub = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase();
+      const clientClubName = storedClientClub || (allLocal[0]?.club || '').trim().toUpperCase() || 'SELF';
+      const clientClubMobile = (localStorage.getItem('esports_client_club_mobile') || sessionStorage.getItem('esports_client_club_mobile') || (allLocal.find((c: any) => Boolean(c.clubMobile)) as any)?.clubMobile || '').trim();
 
       await api.submitUpload({
         club: clientClubName,

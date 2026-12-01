@@ -20,10 +20,11 @@ import {
   RefreshCw,
   CheckCircle2,
   Sliders,
-  AlertTriangle
+  AlertTriangle,
+  ArrowLeft
 } from 'lucide-react';
 import { getCandidateRestrictionStatus, getCandidateEditRestrictedMessage, getServerEventEnrollmentDisableReason } from '../utils/qualificationRules';
-import { getAdditionalEventsForCandidate, isDirectEvent, parseHeightToInches, isClubAllowedForEvent0 } from '../utils/heightRules';
+import { getAdditionalEventsForCandidate, getEligibleEventsForEdit, isDirectEvent, parseHeightToInches, isClubAllowedForEvent0 } from '../utils/heightRules';
 import { ThermalPageSetupModal } from './ThermalPageSetupModal';
 import {
   ThermalPrintSettings,
@@ -143,55 +144,8 @@ export const CandidateList: React.FC<CandidateListProps> = ({
   }, [editGender]);
 
   const eligibleEditEvents = useMemo(() => {
-    const isBothAll = (!editHeight || editHeight === 'ALL') && (!editGender || editGender === 'ALL');
-    if (isBothAll) {
-      return events.filter((evt) => Number(evt.Evt_No) === 15);
-    }
-
-    const targetGender = criteriaGenderDisplay;
-    const candidateInches = parseHeightToInches(editHeight);
-
-    const isHeightSet = editHeight && editHeight !== 'ALL';
-    const isGenderSet = targetGender && targetGender !== 'ALL';
-    if (isHeightSet && isGenderSet) {
-      const hasMatchingEventInMaster = events.some((e) => {
-        const eGenderUpper = (e.Gender || '').toUpperCase();
-        if (eGenderUpper !== targetGender) return false;
-        if (e.Height === 'ALL') return false;
-        return parseHeightToInches(e.Height) === candidateInches;
-      });
-      if (!hasMatchingEventInMaster) {
-        return events.filter((e) => Number(e.Evt_No) === 15);
-      }
-    }
-
-    return events
-      .filter((evt) => {
-        const evtNo = Number(evt.Evt_No);
-        if (evtNo === 15) return true;
-        if (targetGender && targetGender !== 'ALL') {
-          const evtGenderUpper = (evt.Gender || '').toUpperCase();
-          if (evtGenderUpper !== targetGender) return false;
-        }
-        if (editHeight && editHeight !== 'ALL') {
-          if (evt.Height !== 'ALL') {
-            const eventInches = parseHeightToInches(evt.Height);
-            if (eventInches < candidateInches) return false;
-          }
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const numA = Number(a.Evt_No);
-        const numB = Number(b.Evt_No);
-        if (numA === 15) return 1;
-        if (numB === 15) return -1;
-        const hA = parseHeightToInches(a.Height);
-        const hB = parseHeightToInches(b.Height);
-        if (hA !== hB) return hA - hB;
-        return numA - numB;
-      });
-  }, [events, criteriaGenderDisplay, editHeight, editGender]);
+    return getEligibleEventsForEdit(editHeight, criteriaGenderDisplay, events);
+  }, [events, criteriaGenderDisplay, editHeight]);
 
   const inlineEditTotalFees = useMemo(() => {
     if (editFeeStatus === 'Free' || editFeeStatus === 'Exempted [E]') return 0;
@@ -218,18 +172,41 @@ export const CandidateList: React.FC<CandidateListProps> = ({
         setShowActionMenu(false);
       }
     };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowActionMenu(false);
-    };
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('touchstart', handleOutside);
-    document.addEventListener('keydown', handleKey);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('touchstart', handleOutside);
-      document.removeEventListener('keydown', handleKey);
     };
   }, [showActionMenu]);
+
+  // Desktop Escape key closes Candidate edit window (or topmost open menu/modal first)
+  useEffect(() => {
+    const handleWindowKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showActionMenu) {
+        e.preventDefault();
+        setShowActionMenu(false);
+        return;
+      }
+      if (showThermalSetup) {
+        e.preventDefault();
+        setShowThermalSetup(false);
+        return;
+      }
+      if (showPrintModal) {
+        e.preventDefault();
+        setShowPrintModal(false);
+        return;
+      }
+      if (onClose) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleWindowKeyDown);
+    return () => window.removeEventListener('keydown', handleWindowKeyDown);
+  }, [onClose, showActionMenu, showThermalSetup, showPrintModal]);
 
   // Direct events: events where both Height and Gender are "ALL"
   const directEvents = useMemo(() => {
@@ -416,7 +393,7 @@ export const CandidateList: React.FC<CandidateListProps> = ({
 
     const targetClub =
       mode === 'client'
-        ? (cand.club || 'Independent')
+        ? ((cand.club || '').trim().toUpperCase() || 'SELF')
         : editClub.trim().toUpperCase() || 'SELF';
 
     if (editSelectedEvents.includes(0) && !isClubAllowedForEvent0(targetClub)) {
@@ -925,7 +902,21 @@ export const CandidateList: React.FC<CandidateListProps> = ({
         {/* SEARCH BAR SECTION: Compact height */}
         <div className="px-2.5 sm:px-3 py-1 bg-slate-200 border-b border-slate-300 rounded-t-2xl">
           <div className="flex items-center gap-1.5 sm:gap-2">
-            
+
+            {/* Transparent Back Button (Left of Search Box) */}
+            {onClose && (
+              <button
+                type="button"
+                id="btn-candidate-list-back"
+                onClick={onClose}
+                aria-label="Back and close candidate window"
+                title="Back"
+                className="p-1 bg-transparent text-slate-700 hover:text-slate-950 hover:bg-slate-300/80 rounded-lg transition-colors cursor-pointer shrink-0 active:scale-95"
+              >
+                <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
+              </button>
+            )}
+
             {/* Search Box */}
             <div className="flex-1 h-7 sm:h-8 flex items-center bg-slate-100 border-2 border-amber-500 rounded-xl px-2.5 py-0 shadow-2xs">
               <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 shrink-0" />
@@ -962,18 +953,6 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                 </button>
               )}
             </div>
-
-            {/* Close 'X' Button */}
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1 text-slate-700 hover:text-slate-950 hover:bg-slate-300/80 rounded-lg transition-colors cursor-pointer shrink-0"
-                title="Close and return"
-              >
-                <X className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" />
-              </button>
-            )}
 
           </div>
         </div>

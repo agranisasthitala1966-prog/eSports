@@ -2310,7 +2310,7 @@ app.post('/api/uploads', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'At least one candidate is required for upload' });
   }
 
-  const targetClub = (club || candidates[0]?.club || 'Independent / Unattached').trim();
+  const targetClub = (club || candidates[0]?.club || 'SELF').trim();
   const now = new Date().toISOString();
 
   // NOTE: Requested club name & clubMobile stay on the upload request ONLY and must never enter db.clubs until server approves the request.

@@ -30,6 +30,8 @@ import {
   Award,
   Clock,
   RefreshCw,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { EventHeat, EventResult } from '../types';
 import {
@@ -449,37 +451,233 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   onSaveClub,
   onRefreshLiveStatus,
 }) => {
-  // Client's Club Name: starts empty when app is opened fresh every time
+  // Client's Club Name: persisted in localStorage so mobile install & QR reopen remember it
   const [clientClubName, setClientClubName] = useState<string>(() => {
-    // Only retrieve from active tab sessionStorage if user typed it during current session; clean on fresh open
     try {
-      localStorage.removeItem('esports_client_club_name');
-      return sessionStorage.getItem('esports_client_club_name') || '';
+      const saved = (
+        localStorage.getItem('esports_client_club_name') ||
+        sessionStorage.getItem('esports_client_club_name') ||
+        ''
+      ).trim().toUpperCase();
+      if (saved) {
+        localStorage.setItem('esports_client_club_name', saved);
+        sessionStorage.setItem('esports_client_club_name', saved);
+      }
+      return saved;
     } catch {
       return '';
     }
   });
 
-  // Client's Club Mobile: starts empty, strictly allows only up to 10 digits
+  const getClubMobileValidationError = (mobile: string): string | null => {
+    const trimmed = mobile.trim();
+    if (!trimmed) return null;
+    if (/^[1-5]/.test(trimmed)) {
+      return 'Mobile number cannot start with 1, 2, 3, 4, or 5.';
+    }
+    if (trimmed.length !== 10) {
+      return 'Mobile number must be exactly 10 digits.';
+    }
+    return null;
+  };
+
+  // Client's Club Mobile: persisted in localStorage, strictly allows 10 digits not starting with 1-5
   const [clientClubMobile, setClientClubMobile] = useState<string>(() => {
     try {
-      localStorage.removeItem('esports_client_club_mobile');
-      const saved = sessionStorage.getItem('esports_client_club_mobile') || '';
-      return saved.replace(/\D/g, '').slice(0, 10);
+      const saved =
+        localStorage.getItem('esports_client_club_mobile') ||
+        sessionStorage.getItem('esports_client_club_mobile') ||
+        '';
+      const cleaned = saved.replace(/\D/g, '').replace(/^[1-5]+/, '').slice(0, 10);
+      if (cleaned) {
+        localStorage.setItem('esports_client_club_mobile', cleaned);
+        sessionStorage.setItem('esports_client_club_mobile', cleaned);
+      } else {
+        localStorage.removeItem('esports_client_club_mobile');
+        sessionStorage.removeItem('esports_client_club_mobile');
+      }
+      return cleaned;
     } catch {
       return '';
     }
   });
 
-  const handleClientClubMobileChange = (val: string) => {
-    // Strictly allow only numbers and maximum 10 digits
-    const cleaned = val.replace(/\D/g, '').slice(0, 10);
-    setClientClubMobile(cleaned);
+  const [clientClubMobileError, setClientClubMobileError] = useState<string | null>(() => {
     try {
+      const saved =
+        localStorage.getItem('esports_client_club_mobile') ||
+        sessionStorage.getItem('esports_client_club_mobile') ||
+        '';
+      const cleaned = saved.replace(/\D/g, '').replace(/^[1-5]+/, '').slice(0, 10);
+      if (cleaned && cleaned.length !== 10) {
+        return 'Mobile number must be exactly 10 digits.';
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+
+  // Client Echo ON collapsible section states:
+  // Preserves the currently expanded section across navigation to Candidate Edit Window and back.
+  // On first session visit: if club name exists & mobile is valid, expand Enrollment; otherwise expand Club & Mobile.
+  const getInitialClientSections = (): { club: boolean; enroll: boolean } => {
+    try {
+      const savedClub = (
+        localStorage.getItem('esports_client_club_name') ||
+        sessionStorage.getItem('esports_client_club_name') ||
+        ''
+      ).trim();
+      const savedMobile = (
+        localStorage.getItem('esports_client_club_mobile') ||
+        sessionStorage.getItem('esports_client_club_mobile') ||
+        ''
+      ).replace(/\D/g, '');
+      const hasInvalidSavedMobile =
+        savedMobile.length > 0 && (savedMobile.length !== 10 || /^[1-5]/.test(savedMobile));
+
+      if (hasInvalidSavedMobile) {
+        return { club: true, enroll: false };
+      }
+
+      const rememberedSection = sessionStorage.getItem('esports_client_open_section');
+      if (rememberedSection === 'enroll') {
+        return { club: false, enroll: true };
+      }
+      if (rememberedSection === 'club') {
+        return { club: true, enroll: false };
+      }
+      if (rememberedSection === 'none') {
+        return { club: false, enroll: false };
+      }
+
+      return {
+        club: savedClub.length === 0,
+        enroll: savedClub.length > 0,
+      };
+    } catch {
+      return { club: true, enroll: false };
+    }
+  };
+
+  const [isClubSectionExpanded, setIsClubSectionExpanded] = useState<boolean>(() => getInitialClientSections().club);
+  const [isEnrollSectionExpanded, setIsEnrollSectionExpanded] = useState<boolean>(() => getInitialClientSections().enroll);
+
+  useEffect(() => {
+    if (mode !== 'client') return;
+    try {
+      const openSection = isClubSectionExpanded
+        ? 'club'
+        : isEnrollSectionExpanded
+        ? 'enroll'
+        : 'none';
+      sessionStorage.setItem('esports_client_open_section', openSection);
+    } catch {
+      // ignore
+    }
+  }, [mode, isClubSectionExpanded, isEnrollSectionExpanded]);
+
+  const autoCollapseClubTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (autoCollapseClubTimerRef.current !== null) {
+        window.clearTimeout(autoCollapseClubTimerRef.current);
+      }
+    };
+  }, []);
+
+  const validateClientClubMobileForLeave = (): boolean => {
+    if (mode !== 'client' || isClientEchoOff) return true;
+    const err = getClubMobileValidationError(clientClubMobile);
+    if (err) {
+      setClientClubMobileError(err);
+      setIsClubSectionExpanded(true);
+      setIsEnrollSectionExpanded(false);
+      setTimeout(() => {
+        const mobileInput = document.getElementById('client-club-mobile-input') as HTMLInputElement | null;
+        mobileInput?.focus();
+        mobileInput?.select();
+      }, 40);
+      return false;
+    }
+    return true;
+  };
+
+  const collapseClubAndExpandEnroll = () => {
+    if (autoCollapseClubTimerRef.current !== null) {
+      window.clearTimeout(autoCollapseClubTimerRef.current);
+      autoCollapseClubTimerRef.current = null;
+    }
+    if (!validateClientClubMobileForLeave()) {
+      return;
+    }
+    setClientClubMobileError(null);
+    setIsClubSectionExpanded(false);
+    setIsEnrollSectionExpanded(true);
+    setTimeout(() => {
+      const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+      candNameInput?.focus();
+    }, 60);
+  };
+
+  const handleClientClubMobileChange = (val: string) => {
+    if (autoCollapseClubTimerRef.current !== null) {
+      window.clearTimeout(autoCollapseClubTimerRef.current);
+      autoCollapseClubTimerRef.current = null;
+    }
+    // Strictly allow only numbers, restrict leading 1-5, and maximum 10 digits
+    const digitsOnly = val.replace(/\D/g, '').slice(0, 10);
+    const hadInvalidLeadingDigit = /^[1-5]/.test(digitsOnly);
+    const cleaned = hadInvalidLeadingDigit
+      ? digitsOnly.replace(/^[1-5]+/, '').slice(0, 10)
+      : digitsOnly;
+
+    setClientClubMobile(cleaned);
+    if (hadInvalidLeadingDigit) {
+      setClientClubMobileError('Mobile number cannot start with 1, 2, 3, 4, or 5.');
+    } else if (cleaned.length > 0 && cleaned.length !== 10) {
+      setClientClubMobileError('Mobile number must be exactly 10 digits.');
+    } else {
+      setClientClubMobileError(null);
+    }
+
+    try {
+      if (cleaned) {
+        localStorage.setItem('esports_client_club_mobile', cleaned);
+      } else {
+        localStorage.removeItem('esports_client_club_mobile');
+      }
       sessionStorage.setItem('esports_client_club_mobile', cleaned);
     } catch {
       // ignore
     }
+    // Auto-minimize Club & Mobile section once both Club Name and valid 10-digit Mobile are filled
+    if (
+      mode === 'client' &&
+      cleaned.length === 10 &&
+      !/^[1-5]/.test(cleaned) &&
+      clientClubName.trim().length > 0 &&
+      isClubSectionExpanded
+    ) {
+      autoCollapseClubTimerRef.current = window.setTimeout(() => {
+        collapseClubAndExpandEnroll();
+      }, 180);
+    }
+  };
+
+  const handleResetClientClubFields = () => {
+    if (autoCollapseClubTimerRef.current !== null) {
+      window.clearTimeout(autoCollapseClubTimerRef.current);
+      autoCollapseClubTimerRef.current = null;
+    }
+    handleClientClubChange('');
+    handleClientClubMobileChange('');
+    setClientClubMobileError(null);
+    setTimeout(() => {
+      const clubInput = document.getElementById('client-club-input') as HTMLInputElement | null;
+      clubInput?.focus();
+    }, 30);
   };
 
   const [name, setName] = useState('');
@@ -529,9 +727,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     if (candidateToEdit) {
       return candidateToEdit.localRecordNo || candidateToEdit.chestNo || 1;
     }
+    const effectiveClub = (clientClubName.trim() || 'SELF').toUpperCase();
     const pool = (candidates || []).filter(c => {
-      if (mode === 'client' && clientClubName.trim()) {
-        return (c.club || '').trim().toUpperCase() === clientClubName.trim().toUpperCase();
+      if (mode === 'client') {
+        return (c.club || 'SELF').trim().toUpperCase() === effectiveClub;
       }
       return true;
     });
@@ -602,12 +801,19 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activePieModalKey]);
 
-  // Save client club name to sessionStorage on change (persists during active session, blank on fresh open)
+  // Save client club name to localStorage & sessionStorage on change
   const handleClientClubChange = (val: string) => {
     const uppercaseVal = val.toUpperCase();
     setClientClubName(uppercaseVal);
     try {
-      sessionStorage.setItem('esports_client_club_name', uppercaseVal);
+      const trimmed = uppercaseVal.trim();
+      if (trimmed) {
+        localStorage.setItem('esports_client_club_name', trimmed);
+        sessionStorage.setItem('esports_client_club_name', trimmed);
+      } else {
+        localStorage.removeItem('esports_client_club_name');
+        sessionStorage.removeItem('esports_client_club_name');
+      }
     } catch {
       // ignore
     }
@@ -637,8 +843,19 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       setName(candidateToEdit.name || '');
       setClubName(candidateToEdit.club || '');
       if (candidateToEdit.club) {
-        setClientClubName(candidateToEdit.club.toUpperCase());
+        const upperClub = candidateToEdit.club.trim().toUpperCase();
+        if (upperClub && upperClub !== 'SELF') {
+          setClientClubName(upperClub);
+          try {
+            localStorage.setItem('esports_client_club_name', upperClub);
+            sessionStorage.setItem('esports_client_club_name', upperClub);
+          } catch {
+            // ignore
+          }
+        }
       }
+      setIsClubSectionExpanded(false);
+      setIsEnrollSectionExpanded(true);
       setHeight(candidateToEdit.height === 'ALL' ? '' : (candidateToEdit.height || ''));
       setGender(candidateToEdit.gender === 'ALL' ? '' : (candidateToEdit.gender || ''));
       
@@ -943,6 +1160,15 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       return;
     }
 
+    if (mode === 'client' && !isClientEchoOff) {
+      const mobileErr = getClubMobileValidationError(clientClubMobile);
+      if (mobileErr) {
+        setFeedbackMsg({ type: 'error', text: mobileErr });
+        validateClientClubMobileForLeave();
+        return;
+      }
+    }
+
     if (selectedEvents.length === 0) {
       setFeedbackMsg({ type: 'error', text: 'Please select at least one event.' });
       return;
@@ -958,7 +1184,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
         : undefined;
       const targetClub = mode === 'server'
         ? (clubName.trim().toUpperCase() || 'SELF')
-        : (clientClubName.trim() || 'Independent');
+        : (clientClubName.trim().toUpperCase() || 'SELF');
 
       if (selectedEvents.includes(0) && !isClubAllowedForEvent0(targetClub)) {
         setFeedbackMsg({
@@ -1018,9 +1244,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
   // Statistical Calculation for Summary Strip & Popup
   const stats = useMemo(() => {
-    // Filter candidates for current club (or all candidates if in client mode)
-    const targetCandidates = mode === 'client' && clientClubName.trim()
-      ? candidates.filter(c => c.club?.trim().toUpperCase() === clientClubName.trim().toUpperCase())
+    // Filter candidates for current club (defaulting to SELF if club name is blank in client mode)
+    const effectiveStatsClub = (clientClubName.trim() || 'SELF').toUpperCase();
+    const targetCandidates = mode === 'client'
+      ? candidates.filter(c => (c.club || 'SELF').trim().toUpperCase() === effectiveStatsClub)
       : candidates;
 
     let cCount = 0;
@@ -1261,19 +1488,44 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
   return (
     <div className="max-w-6xl xl:max-w-7xl mx-auto space-y-2.5">
-      {/* Deep Midnight Navy Card Frame (#002047) */}
+      {/* Card Frame: Light-Shaded Navy when expanded, Light Grey on minimized sections in Client Echo ON */}
       <div
         id="enrollment-blue-section"
         aria-disabled={isClientEchoOff || undefined}
-        className={`bg-[#002047] rounded-2xl border border-[#123c73] shadow-2xl overflow-hidden text-slate-100 font-sans transition-all ${
-          isClientEchoOff ? 'opacity-70 select-none pointer-events-none' : ''
+        className={`rounded-2xl border shadow-2xl overflow-hidden text-slate-100 font-sans transition-all ${
+          isClientEchoOff
+            ? 'bg-[#002047] border-[#123c73] opacity-70 select-none pointer-events-none'
+            : mode === 'client'
+            ? (isClubSectionExpanded || isEnrollSectionExpanded)
+              ? 'bg-[#0d356b] border-[#1c4d8d]'
+              : 'bg-zinc-300 border-zinc-400'
+            : 'bg-[#002047] border-[#123c73]'
         }`}
       >
         
-        {/* FIXED / STICKY TOP SECTION: Minimized disabled strip when club echo is off; full club header otherwise */}
+        {/* FIXED / STICKY TOP SECTION: Minimized disabled strip when club echo is off; collapsible club header in client mode */}
         <div
-          className={`sticky top-0 z-30 bg-[#002047]/95 backdrop-blur-md px-4 sm:px-6 shadow-md ${
-            isClientEchoOff ? 'py-2 border-b-0' : 'py-2.5 border-b border-[#123c73]'
+          onClick={
+            mode === 'client' && !isClientEchoOff && !isClubSectionExpanded
+              ? () => {
+                  setIsClubSectionExpanded(true);
+                  setIsEnrollSectionExpanded(false);
+                  setTimeout(() => {
+                    const clubInput = document.getElementById('client-club-input') as HTMLInputElement | null;
+                    clubInput?.focus();
+                    clubInput?.select();
+                  }, 40);
+                }
+              : undefined
+          }
+          className={`sticky top-0 z-30 backdrop-blur-md shadow-md transition-colors ${
+            isClientEchoOff
+              ? 'bg-[#002047]/95 px-4 sm:px-6 py-2 border-b-0'
+              : mode === 'client'
+              ? isClubSectionExpanded
+                ? 'bg-[#0d356b]/95 px-3.5 sm:px-5 py-1.5 border-b border-[#1c4d8d]'
+                : 'bg-zinc-300/95 hover:bg-zinc-200/95 px-3.5 sm:px-5 h-9 flex items-center border-b border-zinc-400/70 cursor-pointer select-none'
+              : 'bg-[#002047]/95 px-4 sm:px-6 py-2.5 border-b border-[#123c73]'
           }`}
         >
           {isClientEchoOff ? (
@@ -1290,61 +1542,140 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
               </span>
             </div>
           ) : (
-            <div className="flex items-center justify-between gap-3">
-              {/* Ask Client's Club Name and Club Mobile beside each other in client mode; remove from server mode */}
+            <div className="w-full flex items-center justify-between gap-3">
+              {/* Ask Client's Club Name and Club Mobile in client mode (auto-minimizes after fillup); server header in server mode */}
               {mode === 'client' ? (
-                <div className="flex-1 min-w-0 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-4">
-                  <div className="flex-1 min-w-[150px] sm:max-w-xs md:max-w-sm">
-                    <label htmlFor="client-club-input" className="block text-[11px] font-bold text-amber-400 uppercase tracking-wider mb-1">
-                      Your Club Name
-                    </label>
-                    <input
-                      id="client-club-input"
-                      type="text"
-                      disabled={isClientEchoOff}
-                      value={clientClubName}
-                      onChange={(e) => handleClientClubChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          const mobileInput = document.getElementById('client-club-mobile-input') as HTMLInputElement | null;
-                          if (mobileInput) {
-                            mobileInput.focus();
-                            mobileInput.select();
-                          }
-                        }
-                      }}
-                      placeholder="e.g. YOUR CLUB NAME"
-                      className="w-full px-3 py-1.5 rounded-xl bg-[#001736] border border-amber-400/80 text-amber-400 font-extrabold uppercase text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-400/40 transition-all shadow-inner"
-                    />
+                isClubSectionExpanded ? (
+                  <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 items-start">
+                    <div className="min-w-0">
+                      <label htmlFor="client-club-input" className="block text-xs font-black text-amber-400 tracking-normal mb-0.5 truncate">
+                        আপনার ক্লাব/সংস্থার নাম
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="client-club-input"
+                          type="text"
+                          disabled={isClientEchoOff}
+                          value={clientClubName}
+                          onChange={(e) => handleClientClubChange(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (
+                                clientClubName.trim().length > 0 &&
+                                clientClubMobile.trim().length === 10 &&
+                                !/^[1-5]/.test(clientClubMobile.trim())
+                              ) {
+                                collapseClubAndExpandEnroll();
+                              } else {
+                                const mobileInput = document.getElementById('client-club-mobile-input') as HTMLInputElement | null;
+                                if (mobileInput) {
+                                  mobileInput.focus();
+                                  mobileInput.select();
+                                }
+                              }
+                            }
+                          }}
+                          className="flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[#001736] border border-amber-400/80 text-amber-400 font-extrabold uppercase text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-400/40 transition-all shadow-inner"
+                        />
+                        <button
+                          type="button"
+                          id="btn-reset-client-club"
+                          onClick={handleResetClientClubFields}
+                          aria-label="Reset club name and mobile"
+                          title="Reset Club Name & Mobile"
+                          className="w-7 h-7 flex items-center justify-center rounded-lg bg-[#002c61] hover:bg-[#003a7d] text-amber-400 border border-[#194a8a] active:scale-95 transition-all cursor-pointer shrink-0"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <label htmlFor="client-club-mobile-input" className="block text-xs font-black text-amber-400 tracking-normal mb-0.5 truncate">
+                        ক্লাব/সংস্থার একটি মোবাইল নং
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="client-club-mobile-input"
+                          type="tel"
+                          inputMode="numeric"
+                          pattern="[06-9][0-9]{9}"
+                          disabled={isClientEchoOff}
+                          value={clientClubMobile}
+                          onChange={(e) => handleClientClubMobileChange(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (!validateClientClubMobileForLeave()) {
+                                return;
+                              }
+                              if (clientClubName.trim().length > 0 && clientClubMobile.trim().length === 10) {
+                                collapseClubAndExpandEnroll();
+                              }
+                            }
+                          }}
+                          minLength={10}
+                          maxLength={10}
+                          aria-invalid={Boolean(clientClubMobileError)}
+                          className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg bg-[#001736] border text-amber-400 font-extrabold text-xs sm:text-sm focus:outline-hidden focus:ring-2 transition-all shadow-inner ${
+                            clientClubMobileError
+                              ? 'border-rose-400 focus:ring-rose-400/40'
+                              : 'border-amber-400/80 focus:ring-amber-400/40'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          id="btn-minimize-client-club"
+                          onClick={collapseClubAndExpandEnroll}
+                          aria-label="Minimize club details"
+                          title="Minimize"
+                          className="w-7 h-7 flex items-center justify-center rounded-lg bg-[#002c61] hover:bg-[#003a7d] text-amber-400 border border-[#194a8a] active:scale-95 transition-all cursor-pointer shrink-0"
+                        >
+                          <ChevronUp className="w-4 h-4" />
+                        </button>
+                      </div>
+                      {clientClubMobileError && (
+                        <p id="client-club-mobile-error" className="mt-1 text-[11px] font-bold text-rose-300 leading-tight">
+                          {clientClubMobileError}
+                        </p>
+                      )}
+                    </div>
                   </div>
-                  <div className="w-full sm:w-56 md:w-64 min-w-[140px]">
-                    <label htmlFor="client-club-mobile-input" className="block text-[11px] font-bold text-amber-400 uppercase tracking-wider mb-1">
-                      Club Mobile
-                    </label>
-                    <input
-                      id="client-club-mobile-input"
-                      type="tel"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      disabled={isClientEchoOff}
-                      value={clientClubMobile}
-                      onChange={(e) => handleClientClubMobileChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
-                          if (candNameInput) {
-                            candNameInput.focus();
-                            candNameInput.select();
-                          }
-                        }
+                ) : (
+                  <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Building2 className="w-3.5 h-3.5 text-[#0d356b] shrink-0" />
+                      {clientClubName.trim() ? (
+                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 uppercase tracking-wide truncate">
+                          {clientClubName.trim()}
+                        </span>
+                      ) : (
+                        <span className="text-xs font-semibold text-slate-600 italic truncate">
+                          Enter Club Name
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      id="btn-edit-client-club"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsClubSectionExpanded(true);
+                        setIsEnrollSectionExpanded(false);
+                        setTimeout(() => {
+                          const clubInput = document.getElementById('client-club-input') as HTMLInputElement | null;
+                          clubInput?.focus();
+                          clubInput?.select();
+                        }, 40);
                       }}
-                      maxLength={10}
-                      className="w-full px-3 py-1.5 rounded-xl bg-[#001736] border border-amber-400/80 text-amber-400 font-extrabold text-xs sm:text-sm focus:outline-hidden focus:ring-2 focus:ring-amber-400/40 transition-all shadow-inner"
-                    />
+                      aria-label="Edit club name and mobile"
+                      title="Edit Club Name & Mobile"
+                      className="w-6 h-6 flex items-center justify-center rounded-md bg-zinc-200 hover:bg-zinc-100 text-[#0d356b] border border-zinc-400 active:scale-95 transition-all cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                </div>
+                )
               ) : (
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
@@ -1363,7 +1694,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                 <div className="shrink-0 flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={resetForm}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      resetForm();
+                    }}
                     className="px-2.5 py-1.5 text-xs font-semibold text-slate-200 bg-[#002c61] hover:bg-[#003a7d] rounded-xl transition-colors flex items-center gap-1 border border-[#194a8a] cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
@@ -1375,9 +1709,66 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
           )}
         </div>
 
-        {/* Content Container: Minimized/collapsed when club echo is off on client enroll page; Auto-maximized when ON */}
-        {!isClientEchoOff && (
-        <div className="p-3 sm:p-4 lg:p-4">
+        {/* Client Echo ON: Minimize / Expand icon-only toggle header bar for Enrollment Section (same height as minimized club row) */}
+        {mode === 'client' && !isClientEchoOff && (
+          <div
+            onClick={() => {
+              const nextExpanded = !isEnrollSectionExpanded;
+              if (nextExpanded && !validateClientClubMobileForLeave()) {
+                return;
+              }
+              setIsEnrollSectionExpanded(nextExpanded);
+              if (nextExpanded) {
+                setIsClubSectionExpanded(false);
+              }
+            }}
+            className={`h-9 px-3.5 sm:px-5 flex items-center justify-between gap-2 transition-colors cursor-pointer select-none ${
+              isEnrollSectionExpanded
+                ? 'bg-[#0d356b] border-b border-[#1c4d8d]'
+                : 'bg-zinc-300 hover:bg-zinc-200 border-b border-zinc-400/70'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <UserPlus className={`w-3.5 h-3.5 shrink-0 ${isEnrollSectionExpanded ? 'text-amber-400' : 'text-[#0d356b]'}`} />
+              <span className={`text-xs sm:text-sm font-bold truncate ${isEnrollSectionExpanded ? 'text-slate-100' : 'text-slate-900'}`}>
+                Candidate Enrollment
+              </span>
+            </div>
+            <button
+              type="button"
+              id="btn-toggle-client-enroll-section"
+              onClick={(e) => {
+                e.stopPropagation();
+                const nextExpanded = !isEnrollSectionExpanded;
+                if (nextExpanded && !validateClientClubMobileForLeave()) {
+                  return;
+                }
+                setIsEnrollSectionExpanded(nextExpanded);
+                if (nextExpanded) {
+                  setIsClubSectionExpanded(false);
+                }
+              }}
+              aria-expanded={isEnrollSectionExpanded}
+              aria-label={isEnrollSectionExpanded ? 'Minimize enrollment section' : 'Expand enrollment section'}
+              title={isEnrollSectionExpanded ? 'Minimize' : 'Expand'}
+              className={`w-6 h-6 flex items-center justify-center rounded-md active:scale-95 transition-all cursor-pointer shrink-0 ${
+                isEnrollSectionExpanded
+                  ? 'bg-[#002c61] hover:bg-[#003a7d] text-amber-400 border border-[#194a8a]'
+                  : 'bg-zinc-200 hover:bg-zinc-100 text-[#0d356b] border border-zinc-400'
+              }`}
+            >
+              {isEnrollSectionExpanded ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Content Container: Collapsed when club echo is off, or in client mode when minimized */}
+        {!isClientEchoOff && (mode !== 'client' || isEnrollSectionExpanded) && (
+        <div className={`p-3 sm:p-4 lg:p-4 ${mode === 'client' ? 'bg-[#0d356b]' : ''}`}>
           
           {/* Form */}
           <form onSubmit={handleSubmit}>
@@ -1393,7 +1784,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="candidate-name" className="block text-xs font-bold text-slate-100">
-                      Candidate Name <span className="text-amber-400">*</span>
+                      {mode === 'client' ? 'প্রতিযোগীর নাম (ইংরাজীতে)' : 'Candidate Name'} <span className="text-amber-400">*</span>
                     </label>
                     {mode === 'server' ? (
                       <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2 py-0.5 rounded-lg border border-amber-400/40">
@@ -1432,8 +1823,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                         }
                       }
                     }}
-                    placeholder="e.g. ARJUN SEN"
-                    className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white placeholder:text-slate-400 text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
+                    className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
                   />
                 </div>
 
@@ -1444,11 +1834,6 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       <label htmlFor="candidate-club-input" className="block text-xs font-bold text-slate-100">
                         Club Name <span className="text-slate-300/80 font-normal text-[11px]">(Leave blank for "SELF")</span>
                       </label>
-                      {enrolledClubSuggestions.length > 0 && (
-                        <span className="text-[10px] text-slate-300/80 font-medium">
-                          {enrolledClubSuggestions.length} club(s) enrolled
-                        </span>
-                      )}
                     </div>
                     <input
                       id="candidate-club-input"
@@ -1469,8 +1854,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                           }
                         }
                       }}
-                      placeholder="e.g. CLUB NAME (Leave blank for SELF)"
-                      className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white placeholder:text-slate-400 text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
+                      className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
                     />
                     <datalist id="enrolled-clubs-datalist">
                       {enrolledClubSuggestions.map((cName) => (
@@ -1480,63 +1864,118 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   </div>
                 )}
 
-                {/* FIELD 3 & 4: Height Category & Gender Category (kept together with name and club) */}
-                <div className="grid grid-cols-2 gap-2.5">
-                  {/* Height Category */}
-                  <div>
-                    <label htmlFor="height-select" className="block text-xs font-bold text-slate-100 mb-1">
-                      Height Category
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="height-select"
-                        value={height}
-                        onChange={(e) => handleHeightChange(e.target.value)}
-                        className="w-full px-3 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none pr-7 shadow-inner"
-                      >
-                        <option value="">ALL (Auto)</option>
-                        {availableHeights.map(h => (
-                          <option key={h} value={h}>{h}</option>
-                        ))}
-                      </select>
-                      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-300">
-                        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
-                          <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
-                        </svg>
+                {/* FIELD 3 & 4: Height & Gender (kept together with name and club) */}
+                {mode === 'client' ? (
+                  <div className="flex flex-nowrap items-center gap-2 sm:gap-3">
+                    {/* Height */}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label htmlFor="height-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
+                        উচ্চতা
+                      </label>
+                      <div className="relative shrink-0">
+                        <select
+                          id="height-select"
+                          value={height}
+                          onChange={(e) => handleHeightChange(e.target.value)}
+                          className="w-auto max-w-[115px] pl-2.5 pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
+                        >
+                          <option value="">ALL (Auto)</option>
+                          {availableHeights.map(h => (
+                            <option key={h} value={h}>{h}</option>
+                          ))}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
+                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
+                            <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                          </svg>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Gender Category */}
-                  <div>
-                    <label htmlFor="gender-select" className="block text-xs font-bold text-slate-100 mb-1">
-                      Gender Category
-                    </label>
-                    <div className="relative">
-                      <select
-                        id="gender-select"
-                        value={gender}
-                        onChange={(e) => handleGenderChange(e.target.value)}
-                        className="w-full px-3 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none pr-7 shadow-inner"
-                      >
-                        <option value="">ALL (Auto)</option>
-                        {availableGenders.map(g => (
-                          <option key={g} value={g}>{g}</option>
-                        ))}
-                      </select>
-                      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-300">
-                        <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
-                          <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
-                        </svg>
+                    {/* Gender */}
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <label htmlFor="gender-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
+                        লিঙ্গ
+                      </label>
+                      <div className="relative shrink-0">
+                        <select
+                          id="gender-select"
+                          value={gender}
+                          onChange={(e) => handleGenderChange(e.target.value)}
+                          className="w-auto max-w-[125px] pl-2.5 pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
+                        >
+                          <option value="">ALL (Auto)</option>
+                          {availableGenders.map(g => (
+                            <option key={g} value={g}>{g}</option>
+                          ))}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
+                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
+                            <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                          </svg>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {/* Height */}
+                    <div>
+                      <label htmlFor="height-select" className="block text-xs font-bold text-slate-100 mb-1">
+                        Height
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="height-select"
+                          value={height}
+                          onChange={(e) => handleHeightChange(e.target.value)}
+                          className="w-full px-3 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none pr-7 shadow-inner"
+                        >
+                          <option value="">ALL (Auto)</option>
+                          {availableHeights.map(h => (
+                            <option key={h} value={h}>{h}</option>
+                          ))}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-300">
+                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
+                            <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                          </svg>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Gender */}
+                    <div>
+                      <label htmlFor="gender-select" className="block text-xs font-bold text-slate-100 mb-1">
+                        Gender
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="gender-select"
+                          value={gender}
+                          onChange={(e) => handleGenderChange(e.target.value)}
+                          className="w-full px-3 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none pr-7 shadow-inner"
+                        >
+                          <option value="">ALL (Auto)</option>
+                          {availableGenders.map(g => (
+                            <option key={g} value={g}>{g}</option>
+                          ))}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-300">
+                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
+                            <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                          </svg>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* DESKTOP & TAB PLACEMENT: Summary Strip, 3 Action Buttons, and Bottom-aligned Last 2 Entries */}
                 <div className="hidden md:flex flex-col flex-1 justify-between pt-1">
                   <div className="space-y-2.5">
-                    {/* Summary Strip & Reset Button with Overlapping Notification */}
+                    {/* Summary Strip & Reset Button (Server mode only; client mode places Reset beside Fee and omits status strip) */}
+                    {mode !== 'client' ? (
                     <div className="relative">
                     <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#001736] border border-[#123c73] shadow-inner min-h-[42px]">
                       <button
@@ -1547,17 +1986,6 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                         title="Click to view detailed Accounts & Registration Summary"
                       >
                         ({stats.count} Reg (C:{stats.cCount}/B:{stats.bCount}/G:{stats.gCount}) | ₹{stats.totalFees} (P:₹{stats.paidFees}/D:₹{stats.dueFees}))
-                      </button>
-
-                      <button
-                        type="button"
-                        id="btn-reset-form"
-                        onClick={resetForm}
-                        className="shrink-0 px-2 py-1 rounded-lg bg-[#002c61] hover:bg-[#003a7d] active:scale-95 text-slate-100 border border-[#194a8a] flex items-center gap-1 text-[11px] font-semibold transition-all cursor-pointer"
-                        title="Reset fields (Client club name is preserved)"
-                      >
-                        <RotateCcw className="w-3 h-3 text-amber-400" />
-                        <span>Reset</span>
                       </button>
                     </div>
 
@@ -1590,6 +2018,35 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       </div>
                     )}
                   </div>
+                    ) : (
+                      feedbackMsg && (
+                        <div
+                          role="alert"
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition-all duration-300 animate-in fade-in zoom-in-95 ${
+                            feedbackMsg.type === 'success'
+                              ? 'bg-[#064e3b] border-2 border-emerald-400 text-emerald-50 shadow-emerald-950/90'
+                              : 'bg-[#881337] border-2 border-rose-400 text-rose-50 shadow-rose-950/90'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            {feedbackMsg.type === 'success' ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                            )}
+                            <span className="truncate text-xs font-black tracking-wide">{feedbackMsg.text}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setFeedbackMsg(null)}
+                            className="p-1 hover:bg-white/20 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
+                            title="Dismiss"
+                          >
+                            <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                          </button>
+                        </div>
+                      )
+                    )}
 
                   {/* Client Responses Paused Notice */}
                   {mode === 'client' && (settings?.clientResponseEnabled === false) && (
@@ -1672,7 +2129,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   <div id="server-keypad-container" className="scroll-mt-28">
                     <div className="mb-1">
                       <label htmlFor="server-keypad" className="block text-xs font-semibold text-slate-300">
-                        Type Event Numbers or Click on Events below to select
+                        Type Event Nos. here / Click on Events below
                       </label>
                     </div>
                     <input
@@ -1706,9 +2163,9 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
                 {/* 2. Event Cards (Thumbnails Grid) */}
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-200">
-                      Select Events <span className="text-amber-400">*</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-200 leading-snug">
+                      {mode === 'client' ? 'পছন্দের ইভেন্টগুলি ক্লিক করে করে বেছে নিন' : 'Select Events'} <span className="text-amber-400">*</span>
                     </label>
                     {selectedEvents.length > 0 && (
                       <button
@@ -1825,57 +2282,67 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   </div>
                 </div>
 
-                {/* 3 & 4. Fee Status & Calculated Fee (Kept right together with keypad & event cards) */}
-                <div className="grid grid-cols-2 gap-2.5 items-center pt-0.5">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label htmlFor="fee-status-select" className="block text-xs font-semibold text-slate-200">
-                        Fee Status
-                      </label>
+                {/* 3 & 4. Fee Status, Fee (Auto width) & Reset in a single row */}
+                <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2.5 pt-0.5">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <label htmlFor="fee-status-select" className="text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0">
+                      Fee Status
+                    </label>
+                    <div className="relative shrink-0">
+                      <select
+                        id="fee-status-select"
+                        value={feeStatus}
+                        onChange={(e) => setFeeStatus(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSubmit(e);
+                          }
+                        }}
+                        className="w-auto pl-2 pr-5 sm:pl-2.5 sm:pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-bold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
+                      >
+                        <option value="Due">Due</option>
+                        <option value="Paid">Paid</option>
+                        {mode !== 'client' && <option value="Free">Free</option>}
+                      </select>
+                      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
+                        <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" viewBox="0 0 20 20">
+                          <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                        </svg>
+                      </div>
                     </div>
-                    <select
-                      id="fee-status-select"
-                      value={feeStatus}
-                      onChange={(e) => setFeeStatus(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSubmit(e);
-                        }
-                      }}
-                      className="w-full px-3 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-bold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer shadow-inner"
-                    >
-                      {mode === 'client' ? (
-                        <>
-                          <option value="Due">Due</option>
-                          <option value="Paid">Paid</option>
-                        </>
-                      ) : (
-                        <>
-                          <option value="Due">Due</option>
-                          <option value="Paid">Paid</option>
-                          <option value="Free">Free</option>
-                        </>
-                      )}
-                    </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-200 mb-1">
-                      Calculated Fee
+                  <div className="flex items-center gap-1 flex-1 min-w-0 sm:flex-initial">
+                    <label className="text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0">
+                      Fee
                     </label>
-                    <div className="w-full px-3 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-[#194a8a] text-amber-400 font-mono font-bold text-xs sm:text-sm flex items-center justify-between shadow-inner">
+                    <div className="w-full sm:w-auto min-w-[54px] px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-[#194a8a] text-amber-400 font-mono font-bold text-xs sm:text-sm flex items-center justify-center shadow-inner whitespace-nowrap">
                       <span>{settings.currencySymbol || '₹'}{totalFees.toFixed(2)}</span>
-                      <span className="text-[10px] text-slate-300">
-                        {selectedEvents.length} selected
-                      </span>
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    id={mode === 'client' ? 'btn-reset-form-client' : 'btn-reset-form'}
+                    onClick={resetForm}
+                    aria-label="Reset form"
+                    className={`shrink-0 rounded-xl bg-[#002c61] hover:bg-[#003a7d] active:scale-95 text-slate-100 border border-[#194a8a] flex items-center justify-center transition-all cursor-pointer shadow-inner ${
+                      mode === 'server'
+                        ? 'w-8 h-8 sm:w-9 sm:h-9'
+                        : 'px-2.5 sm:px-3 py-1.5 sm:py-2 gap-1 text-xs sm:text-sm font-semibold'
+                    }`}
+                    title={mode === 'server' ? 'Reset fields' : 'Reset fields (Client club name is preserved)'}
+                  >
+                    <RotateCcw className={`${mode === 'server' ? 'w-4 h-4' : 'w-3.5 h-3.5'} text-amber-400 shrink-0`} />
+                    {mode !== 'server' && <span>Reset</span>}
+                  </button>
                 </div>
 
                 {/* MOBILE PLACEMENT: Summary & 3 Action Buttons below Group 2 on small screens */}
                 <div className="block md:hidden pt-2 space-y-2.5">
-                  {/* Summary Strip & Reset Button */}
+                  {/* Summary Strip (Server mode only; client mode omits status label from bottom) */}
+                  {mode !== 'client' ? (
                   <div className="relative">
                     <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#001736] border border-[#123c73] shadow-inner min-h-[42px]">
                       <button
@@ -1886,17 +2353,6 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                         title="Click to view detailed Accounts & Registration Summary"
                       >
                         ({stats.count} Reg (C:{stats.cCount}/B:{stats.bCount}/G:{stats.gCount}) | ₹{stats.totalFees} (P:₹{stats.paidFees}/D:₹{stats.dueFees}))
-                      </button>
-
-                      <button
-                        type="button"
-                        id="btn-reset-form-mobile"
-                        onClick={resetForm}
-                        className="shrink-0 px-2 py-1 rounded-lg bg-[#002c61] hover:bg-[#003a7d] active:scale-95 text-slate-100 border border-[#194a8a] flex items-center gap-1 text-[11px] font-semibold transition-all cursor-pointer"
-                        title="Reset fields (Client club name is preserved)"
-                      >
-                        <RotateCcw className="w-3 h-3 text-amber-400" />
-                        <span>Reset</span>
                       </button>
                     </div>
 
@@ -1929,6 +2385,35 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       </div>
                     )}
                   </div>
+                  ) : (
+                    feedbackMsg && (
+                      <div
+                        role="alert"
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition-all duration-300 animate-in fade-in zoom-in-95 ${
+                          feedbackMsg.type === 'success'
+                            ? 'bg-[#064e3b] border-2 border-emerald-400 text-emerald-50 shadow-emerald-950/90'
+                            : 'bg-[#881337] border-2 border-rose-400 text-rose-50 shadow-rose-950/90'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                          {feedbackMsg.type === 'success' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                          )}
+                          <span className="truncate text-xs font-black tracking-wide">{feedbackMsg.text}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setFeedbackMsg(null)}
+                          className="p-1 hover:bg-white/20 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
+                          title="Dismiss"
+                        >
+                          <X className="w-3.5 h-3.5 stroke-[2.5]" />
+                        </button>
+                      </div>
+                    )
+                  )}
 
                   {/* 3 Action Buttons on mobile & tablet */}
                   <div className="grid grid-cols-12 gap-2">

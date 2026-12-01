@@ -17,9 +17,96 @@ export {
 };
 
 /**
- * Validates whether an event card is enabled for a candidate based on prompt rule:
- * "When select height & gender from Combo box, adjust enabling or disabling lower event cards where the selected height & gender value matched with event master list under the same gender (for example – if selected height=3`-8`` & gender=”Boys” then no event card will be active for selection and if selected height=4`-2`` & gender=”Boys” then event card 3,4,5,6,7,8 will be active because of higher height and boys category for selection except, where height & gender value both is “ALL” in event master). Direct event card selection logic remains unchanged i.e. without selecting height & gender from Combo value."
- * Rule: Always disable event no 0 thumbnail where club name not in Sasthitala Agrani or Agrani or SA or Sasthitala
+ * Checks whether the given (Height, Gender) combination exists in the event master table.
+ * For example, (ALL, BOYS) or (4`-2``, ALL) or (3`-8``, BOYS) do NOT exist in standard master events.
+ */
+export function hasExactMasterCombination(
+  candidateHeight: string,
+  candidateGender: string,
+  masterEvents: SportEvent[] = INITIAL_EVENTS
+): boolean {
+  const normCandGender = normalizeGender(candidateGender);
+  const candHeightClean = (candidateHeight || '').trim().toUpperCase();
+  const isCandHeightSelected = candHeightClean !== '' && candHeightClean !== 'ALL';
+  const isCandGenderSelected = normCandGender !== 'ALL';
+  const candInches = isCandHeightSelected ? parseHeightToInches(candidateHeight) : 0;
+
+  return masterEvents.some((e) => {
+    const eNormGender = normalizeGender(e.Gender);
+    const eCleanHeight = (e.Height || '').trim().toUpperCase();
+    const eHeightSelected = eCleanHeight !== '' && eCleanHeight !== 'ALL';
+    const eGenderSelected = eNormGender !== 'ALL';
+
+    if (isCandGenderSelected !== eGenderSelected) return false;
+    if (isCandHeightSelected !== eHeightSelected) return false;
+    if (isCandGenderSelected && eNormGender !== normCandGender) return false;
+    if (isCandHeightSelected && parseHeightToInches(e.Height) !== candInches) return false;
+    return true;
+  });
+}
+
+/**
+ * Returns eligible events for candidate edit windows (CandidateEditModal & CandidateList inline edit)
+ * where the selected (Height, Gender) combination must exactly match an entry in the event master table.
+ * When Height=ALL & Gender=BOYS/GIRLS/CHILDRENS, or Height=4'-2" & Gender=ALL, returns [].
+ */
+export function getEligibleEventsForEdit(
+  candidateHeight: string,
+  candidateGender: string,
+  masterEvents: SportEvent[] = INITIAL_EVENTS
+): SportEvent[] {
+  const normCandGender = normalizeGender(candidateGender);
+  const candHeightClean = (candidateHeight || '').trim().toUpperCase();
+  const isCandHeightSelected = candHeightClean !== '' && candHeightClean !== 'ALL';
+  const isCandGenderSelected = normCandGender !== 'ALL';
+
+  if (!hasExactMasterCombination(candidateHeight, candidateGender, masterEvents)) {
+    return [];
+  }
+
+  if (!isCandHeightSelected && !isCandGenderSelected) {
+    return masterEvents.filter((evt) => isDirectEvent(evt));
+  }
+
+  const candInches = isCandHeightSelected ? parseHeightToInches(candidateHeight) : 0;
+
+  return masterEvents
+    .filter((evt) => {
+      if (isDirectEvent(evt)) return true;
+
+      const evtNormGender = normalizeGender(evt.Gender);
+      if (isCandGenderSelected && evtNormGender !== normCandGender) {
+        return false;
+      }
+
+      if (isCandHeightSelected && (evt.Height || '').trim().toUpperCase() !== 'ALL') {
+        const eventInches = parseHeightToInches(evt.Height);
+        if (eventInches < candInches) {
+          return false;
+        }
+      }
+
+      return true;
+    })
+    .sort((a, b) => {
+      const aDirect = isDirectEvent(a);
+      const bDirect = isDirectEvent(b);
+      if (aDirect && !bDirect) return 1;
+      if (!aDirect && bDirect) return -1;
+      const hA = parseHeightToInches(a.Height);
+      const hB = parseHeightToInches(b.Height);
+      if (hA !== hB) return hA - hB;
+      return Number(a.Evt_No) - Number(b.Evt_No);
+    });
+}
+
+/**
+ * Validates whether an event card is enabled for a candidate:
+ * - Direct event card selection logic remains unchanged when BOTH height & gender are ALL (Auto).
+ * - Whenever at least one of Height or Gender is selected, the combination (Height, Gender)
+ *   must exactly match the event master table; otherwise NO event card is enabled (including Event #15).
+ * - Once matched, same-gender events at the selected or higher height (+ Event #15 ALL/ALL) are enabled.
+ * - Event #0 is always disabled when club is not in Sasthitala Agrani / Agrani / SA / Sasthitala.
  */
 export function isEventCardEnabled(
   event: SportEvent,
@@ -38,14 +125,6 @@ export function isEventCardEnabled(
     }
   }
 
-  // Event where BOTH height and gender is "ALL" in event master is ALWAYS active for selection
-  const isEvtAll = 
-    (event.Height?.trim().toUpperCase() === 'ALL') && 
-    (event.Gender?.trim().toUpperCase() === 'ALL');
-  if (isEvtAll) {
-    return { enabled: true };
-  }
-
   const normCandGender = normalizeGender(candidateGender);
   const candHeightClean = (candidateHeight || '').trim().toUpperCase();
   const isCandHeightSelected = candHeightClean !== '' && candHeightClean !== 'ALL';
@@ -56,79 +135,38 @@ export function isEventCardEnabled(
     return { enabled: true };
   }
 
+  // Require the selected (Height, Gender) combo pair to match an event in the event master table
+  if (!hasExactMasterCombination(candidateHeight, candidateGender, masterEvents)) {
+    return {
+      enabled: false,
+      reason: `Selected Height (${candidateHeight || 'ALL'}) and Gender (${candidateGender || 'ALL'}) combination does not match any event in event master.`,
+    };
+  }
+
+  // Event where BOTH height and gender is "ALL" in event master is active once combination is valid
+  if (isDirectEvent(event)) {
+    return { enabled: true };
+  }
+
   const candInches = isCandHeightSelected ? parseHeightToInches(candidateHeight) : 0;
+  const normEvtGender = normalizeGender(event.Gender);
 
-  // When BOTH height and gender are selected from Combo box:
-  if (isCandHeightSelected && isCandGenderSelected) {
-    // 1. Check if the selected height & gender value matches with event master list under the same gender
-    const hasMatchingEventInMaster = masterEvents.some(e => {
-      const eNormGender = normalizeGender(e.Gender);
-      if (eNormGender !== normCandGender) return false;
-      const eCleanHeight = (e.Height || '').trim().toUpperCase();
-      if (eCleanHeight === 'ALL') return false;
-      const eInches = parseHeightToInches(e.Height);
-      return eInches === candInches;
-    });
-
-    // If selected height & gender does NOT match with event master list under the same gender:
-    // (for example - if selected height=3`-8`` & gender="Boys" then no event card will be active for selection
-    //  except where height & gender value both is "ALL" in event master)
-    if (!hasMatchingEventInMaster) {
-      return {
-        enabled: false,
-        reason: `No event under ${candidateGender} category matches height ${candidateHeight} in event master list.`,
-      };
-    }
-
-    // 2. If matched: adjust enabling or disabling lower event cards under the same gender
-    // (for example - if selected height=4`-2`` & gender="Boys" then event card 3,4,5,6,7,8 will be active
-    //  because of higher height and boys category for selection except where height & gender is "ALL")
-    const normEvtGender = normalizeGender(event.Gender);
-    if (normEvtGender !== normCandGender) {
-      return {
-        enabled: false,
-        reason: `Event is for ${event.Gender}, while selected category is ${candidateGender}`,
-      };
-    }
-
-    // Check height: lower event cards are disabled (only same and higher height events enabled)
-    if (event.Height?.trim().toUpperCase() !== 'ALL') {
-      const evtInches = parseHeightToInches(event.Height);
-      if (evtInches < candInches) {
-        return {
-          enabled: false,
-          reason: `Lower event card (${event.Height} < ${candidateHeight}) disabled under ${event.Gender} category.`,
-        };
-      }
-    }
-
-    return { enabled: true };
+  if (isCandGenderSelected && normEvtGender !== normCandGender) {
+    return {
+      enabled: false,
+      reason: `Event is for ${event.Gender}, while selected category is ${candidateGender}`,
+    };
   }
 
-  // When ONLY gender is selected from Combo box:
-  if (isCandGenderSelected) {
-    const normEvtGender = normalizeGender(event.Gender);
-    if (normEvtGender !== 'ALL' && normEvtGender !== normCandGender) {
+  // Check height: lower event cards are disabled (only same and higher height events enabled)
+  if (isCandHeightSelected && event.Height?.trim().toUpperCase() !== 'ALL') {
+    const evtInches = parseHeightToInches(event.Height);
+    if (evtInches < candInches) {
       return {
         enabled: false,
-        reason: `Event is for ${event.Gender}, while selected category is ${candidateGender}`,
+        reason: `Lower event card (${event.Height} < ${candidateHeight}) disabled under ${event.Gender} category.`,
       };
     }
-    return { enabled: true };
-  }
-
-  // When ONLY height is selected from Combo box:
-  if (isCandHeightSelected) {
-    if (event.Height?.trim().toUpperCase() !== 'ALL') {
-      const evtInches = parseHeightToInches(event.Height);
-      if (evtInches < candInches) {
-        return {
-          enabled: false,
-          reason: `Lower event card (${event.Height} < ${candidateHeight}) disabled.`,
-        };
-      }
-    }
-    return { enabled: true };
   }
 
   return { enabled: true };

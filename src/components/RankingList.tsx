@@ -822,7 +822,11 @@ export const RankingList: React.FC<RankingListProps> = ({
         const raw = (jumpRecords[chestNo] || '').trim();
         const inches = raw ? parseJumpToInches(raw) : 0;
         rankedEntries.push({ pos, chestNo, raw, inches });
-        if (raw && inches <= 0) {
+        if (!raw) {
+          const msg = `Jump measurement is required for ${getPosLabel(pos)} ranked candidate.`;
+          slotErrors[pos] = 'Jump is required';
+          if (!summaryError) summaryError = msg;
+        } else if (inches <= 0) {
           const msg = `Invalid jump measurement for ${getPosLabel(pos)}. Use format like 16\`-02\`\`.`;
           slotErrors[pos] = 'Invalid format';
           if (!summaryError) summaryError = msg;
@@ -836,9 +840,7 @@ export const RankingList: React.FC<RankingListProps> = ({
         const lower = rankedEntries[j];
         if (lower.raw && !higher.raw) {
           const msg = `Enter a jump record for ${getPosLabel(higher.pos)} (must be higher than ${getPosLabel(lower.pos)}).`;
-          if (!slotErrors[higher.pos]) {
-            slotErrors[higher.pos] = `Required (> ${getPosLabel(lower.pos)})`;
-          }
+          slotErrors[higher.pos] = `Required (> ${getPosLabel(lower.pos)})`;
           if (!summaryError) summaryError = msg;
         } else if (higher.inches > 0 && lower.inches > 0 && lower.inches >= higher.inches) {
           const higherFmt = formatJumpBenchmark(higher.raw) || higher.raw;
@@ -860,7 +862,7 @@ export const RankingList: React.FC<RankingListProps> = ({
   // Clear save error automatically once broad jump validation passes or user edits inputs
   useEffect(() => {
     if (jumpOrderValidation.isValid) {
-      setSaveError((prev) => (prev && prev.includes('jump') ? null : prev));
+      setSaveError((prev) => (prev && prev.toLowerCase().includes('jump') ? null : prev));
     }
   }, [jumpOrderValidation.isValid]);
 
@@ -882,11 +884,11 @@ export const RankingList: React.FC<RankingListProps> = ({
       return;
     }
 
-    // Enforce: Broad Jump descending order (1st > 2nd > 3rd > ...)
+    // Enforce: Broad Jump mandatory field & descending order (1st > 2nd > 3rd > ...)
     if (isBroadJump && !jumpOrderValidation.isValid) {
       setSaveError(
         jumpOrderValidation.summaryError ||
-          'Broad Jump validation failed: 1st place jump must be higher than 2nd place, 2nd higher than 3rd, and so on.'
+          'Broad Jump validation failed: Jump measurement is mandatory for all ranked candidates and must decrease by rank (1st > 2nd > 3rd...).'
       );
       return;
     }
@@ -1544,7 +1546,7 @@ export const RankingList: React.FC<RankingListProps> = ({
               <div className="flex flex-col gap-0.5 shrink-0">
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10px] font-bold text-slate-600 uppercase whitespace-nowrap">
-                    Jump:
+                    Jump:{assignedChestNo !== null && <span className="text-rose-600 ml-0.5">*</span>}
                   </span>
                   {isExistingCandidate && assignedChestNo !== null ? (
                     <span
@@ -1559,6 +1561,7 @@ export const RankingList: React.FC<RankingListProps> = ({
                   ) : (
                     <input
                       type="text"
+                      required={assignedChestNo !== null}
                       disabled={assignedChestNo === null}
                       placeholder={assignedChestNo === null ? 'Select finalist...' : 'e.g. 16`-02``'}
                       value={assignedChestNo !== null ? (jumpRecords[assignedChestNo] || '') : ''}
