@@ -328,8 +328,6 @@ export function buildLiveMeetTicker(
   const isEchoEnabled = settings?.clientResponseEnabled !== false;
 
   if (isEchoEnabled) {
-    const meetTitle = settings?.ordinalTitle?.trim() || '55th Annual Sports 2027';
-    items.push({ key: 'ordinal', text: meetTitle, isAlert: false });
     items.push({ key: 'echo', text: 'নাম নেওয়া চলছে...', isAlert: false });
   } else {
     items.push({ key: 'echo', text: 'নাম নেওয়া বন্ধ', isAlert: true });
