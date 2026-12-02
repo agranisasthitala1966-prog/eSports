@@ -189,11 +189,25 @@ export default function App() {
   const [showResetPinModal, setShowResetPinModal] = useState<boolean>(false);
   const [showThermalSetup, setShowThermalSetup] = useState<boolean>(false);
 
-  // Sync state
+  // Sync & connectivity state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [syncNotice, setSyncNotice] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [isFirestoreQuotaExceeded, setIsFirestoreQuotaExceeded] = useState<boolean>(() => isFirestoreQuotaExhausted());
   const [dismissQuotaBanner, setDismissQuotaBanner] = useState<boolean>(false);
+
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const isSyncingRef = useRef<boolean>(false);
+  const queuedAutoSyncRef = useRef<boolean>(false);
+  const lastAutoSyncAttemptRef = useRef<number>(0);
+  const syncPendingToServerRef = useRef<(opts?: { silent?: boolean; forceAllIfSynced?: boolean }) => Promise<void>>(
+    async () => {}
+  );
 
   useEffect(() => {
     document.title = mode === 'server' ? 'eSports V1.0²⁷ Server' : 'eSports V1.0²⁷ Client';
@@ -238,6 +252,21 @@ export default function App() {
     isFetchingRef.current = true;
     const effectiveMode = targetMode || mode;
     try {
+      // Offline fast-path: preserve cached events, clubs, settings & local pending candidates without wiping
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsOnline(false);
+        const cachedEvents = clientStorage.getEventsCache();
+        const cachedClubs = clientStorage.getClubsCache();
+        const cachedSettings = clientStorage.getCachedSettings();
+        setEvents(cachedEvents && cachedEvents.length > 0 ? cachedEvents : INITIAL_EVENTS);
+        setClubs(cachedClubs && cachedClubs.length > 0 ? cachedClubs : INITIAL_CLUBS);
+        setSettings(cachedSettings || INITIAL_SETTINGS);
+        if (effectiveMode === 'client') {
+          setCandidates(sanitizeUniqueCandidates(clientStorage.getCandidates()));
+        }
+        return;
+      }
+
       // 1. Fetch entire state in a single fast bootstrap API call (50-100ms)
       const bootstrap = await api.getBootstrap().catch(() => null);
 
@@ -252,8 +281,16 @@ export default function App() {
 
       if (bootstrap) {
         // Fast path: Live Cloud Firestore (or Express fallback) provided consolidated state
-        srvEvents = Array.isArray(bootstrap.events) ? bootstrap.events : (clientStorage.getEventsCache() || INITIAL_EVENTS);
-        srvClubs = Array.isArray(bootstrap.clubs) ? bootstrap.clubs : (clientStorage.getClubsCache() || INITIAL_CLUBS);
+        const cachedEvents = clientStorage.getEventsCache();
+        const cachedClubs = clientStorage.getClubsCache();
+        srvEvents =
+          Array.isArray(bootstrap.events) && bootstrap.events.length > 0
+            ? bootstrap.events
+            : (cachedEvents && cachedEvents.length > 0 ? cachedEvents : INITIAL_EVENTS);
+        srvClubs =
+          Array.isArray(bootstrap.clubs) && bootstrap.clubs.length > 0
+            ? bootstrap.clubs
+            : (cachedClubs && cachedClubs.length > 0 ? cachedClubs : INITIAL_CLUBS);
         srvSettings = bootstrap.settings || clientStorage.getCachedSettings() || INITIAL_SETTINGS;
         srvHeats = Array.isArray(bootstrap.heats) ? bootstrap.heats : [];
         srvResults = Array.isArray(bootstrap.results) ? bootstrap.results : [];
@@ -357,7 +394,9 @@ export default function App() {
       prevPendingCountRef.current = currentPendingCount;
 
       // Cache events, clubs & settings to localStorage for instant offline client capability
-      clientStorage.saveEventsCache(srvEvents);
+      if (srvEvents.length > 0) {
+        clientStorage.saveEventsCache(srvEvents);
+      }
       clientStorage.saveClubsCache(srvClubs);
       clientStorage.setCachedSettings(srvSettings);
 
@@ -400,6 +439,21 @@ export default function App() {
           const uniqueList = sanitizeUniqueCandidates(localCandidates);
           setCandidates(uniqueList);
         }
+
+        // If connection is live and pending entries exist while Club Echo is ON, send all pending data as a whole
+        if (
+          bootstrap &&
+          srvSettings.clientResponseEnabled !== false &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+          clientStorage.getUnsyncedCandidates().length > 0 &&
+          !isSyncingRef.current &&
+          Date.now() - lastAutoSyncAttemptRef.current > 4000
+        ) {
+          lastAutoSyncAttemptRef.current = Date.now();
+          setTimeout(() => {
+            syncPendingToServerRef.current({ silent: false, forceAllIfSynced: false });
+          }, 120);
+        }
       } else {
         // Mode is 'server': all official server candidates are canonical
         const uniqueList = sanitizeUniqueCandidates(srvCandidates || []);
@@ -429,11 +483,27 @@ export default function App() {
       }
     });
 
-    // 2. High-frequency active fallback polling (5s) for local Express server notifications
+    // 2. High-frequency active fallback polling (5s) for local Express server notifications & pending upload retry
     const interval = setInterval(async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsOnline(false);
+        return;
+      }
       try {
         const summary = await api.getSyncSummary().catch(() => null);
         if (summary) {
+          setIsOnline(true);
+          if (
+            modeRef.current === 'client' &&
+            settingsRef.current.clientResponseEnabled !== false &&
+            clientStorage.getUnsyncedCandidates().length > 0 &&
+            !isSyncingRef.current &&
+            Date.now() - lastAutoSyncAttemptRef.current > 12000
+          ) {
+            lastAutoSyncAttemptRef.current = Date.now();
+            syncPendingToServerRef.current({ silent: false, forceAllIfSynced: false });
+          }
+
           if (!lastServerUpdatedRef.current && summary.lastUpdated) {
             lastServerUpdatedRef.current = summary.lastUpdated;
             return;
@@ -455,18 +525,40 @@ export default function App() {
     }, 5000);
 
     const handleFocus = () => {
+      if (typeof navigator !== 'undefined') {
+        setIsOnline(navigator.onLine);
+      }
       loadData(true);
     };
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
+        if (typeof navigator !== 'undefined') {
+          setIsOnline(navigator.onLine);
+        }
         loadData(true);
       }
     };
     const handleOnline = () => {
+      setIsOnline(true);
       loadData(true);
+      if (
+        modeRef.current === 'client' &&
+        (settingsRef.current.clientResponseEnabled !== false) &&
+        (clientStorage.getCachedSettings().clientResponseEnabled !== false) &&
+        clientStorage.getUnsyncedCandidates().length > 0
+      ) {
+        lastAutoSyncAttemptRef.current = Date.now();
+        setTimeout(() => {
+          syncPendingToServerRef.current({ silent: false, forceAllIfSynced: false });
+        }, 300);
+      }
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
     };
     window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
@@ -474,6 +566,7 @@ export default function App() {
       clearInterval(interval);
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, [loadData]);
@@ -929,7 +1022,7 @@ export default function App() {
     }
 
     if (mode === 'client') {
-      // 1. Save locally to clientStorage (localStorage)
+      // 1. Save locally to clientStorage (localStorage) & Pending Upload queue (synced: false, isDirty: true)
       // Note: mobile number is for club only, not saved into candidate record
       const { clubMobile, ...pureCandidateData } = candidateData;
       const savedCandidate = clientStorage.saveCandidate(pureCandidateData);
@@ -937,62 +1030,31 @@ export default function App() {
       setCandidates(sanitizeUniqueCandidates(allLocal));
       setCandidateToEdit(null);
 
-      // Club name & mobile are held on the pending upload request until server approval.
+      // Persist club mobile for subsequent batch upload
       const effectiveClubMobile = (clubMobile || localStorage.getItem('esports_client_club_mobile') || sessionStorage.getItem('esports_client_club_mobile') || '').trim();
-      const storedClientClub = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase();
-      const clientClubName = storedClientClub || (savedCandidate.club || '').trim().toUpperCase() || 'SELF';
+      if (effectiveClubMobile) {
+        try {
+          localStorage.setItem('esports_client_club_mobile', effectiveClubMobile);
+          sessionStorage.setItem('esports_client_club_mobile', effectiveClubMobile);
+        } catch {}
+      }
 
-      // 2. Auto-submit immediately to Server Pending Queue
-      // Ensures client's submitted data is instantly available in server's pending list!
-      try {
-        const unsynced = clientStorage.getUnsyncedCandidates();
-        const batchToSubmit = unsynced.length > 0 ? unsynced : [savedCandidate];
-
-        // Automatic retry (up to 2 attempts) to ensure transient network blips don't drop request
-        let uploadSuccess = false;
-        let lastErr: any = null;
-        for (let attempt = 1; attempt <= 2; attempt++) {
-          try {
-            await api.submitUpload({
-              club: clientClubName,
-              clubMobile: effectiveClubMobile,
-              clientName: 'Client Portal',
-              candidates: batchToSubmit,
-              totalFees: batchToSubmit.reduce((sum, c) => sum + (c.totalFees || 0), 0),
-              notes: `Live entry from Client Portal (${new Date().toLocaleTimeString()})`,
-            });
-            uploadSuccess = true;
-            break;
-          } catch (err) {
-            lastErr = err;
-            if (attempt === 1) {
-              await new Promise(res => setTimeout(res, 500));
-            }
-          }
-        }
-
-        if (!uploadSuccess && lastErr) {
-          throw lastErr;
-        }
-
-        clientStorage.markSynced(batchToSubmit.map(c => c.id), new Date().toISOString());
-        setCandidates(sanitizeUniqueCandidates(clientStorage.getCandidates()));
-
-        const updatedUploads = await api.getUploads().catch(() => []);
-        setUploads(updatedUploads);
-
+      // 2. Keep data entry ongoing without blocking on network calls:
+      // - When offline: stay safely in local + pending upload list, return immediately so Enroll never disables or stalls.
+      // - When online: trigger non-blocking background batch upload of all pending entries.
+      const onlineNow = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (!onlineNow) {
+        setIsOnline(false);
+        const pendingTotal = clientStorage.getUnsyncedCandidates().length;
         setSyncNotice({
           type: 'success',
-          message: `Approval request for "${savedCandidate.name}" sent to server review queue!`,
+          message: `Saved "${savedCandidate.name}" locally (#${pendingTotal} pending upload). Keep enrolling — all data will send together when online.`,
         });
         setTimeout(() => setSyncNotice(null), 4000);
-      } catch (uploadErr: any) {
-        console.warn('Auto-submit to server pending list deferred/offline:', uploadErr);
-        setSyncNotice({
-          type: 'error',
-          message: `Saved locally. Server approval request failed: ${uploadErr.message || 'Offline'}. Tap "Send" to retry.`,
-        });
-        setTimeout(() => setSyncNotice(null), 5000);
+      } else {
+        setTimeout(() => {
+          syncPendingToServerRef.current({ silent: true, forceAllIfSynced: false });
+        }, 0);
       }
     } else {
       // Server direct entry: check restriction per Logic 1 before persisting
@@ -1121,70 +1183,150 @@ export default function App() {
     }
   };
 
-  // Trigger Client to Server Upload (Sends candidate entries into Server Staging for review)
-  const handleSyncToServer = async () => {
-    if (mode === 'client' && settings.clientResponseEnabled === false) {
-      setSyncNotice({
-        type: 'error',
-        message: 'Client responses are currently paused by the server administrator. Uploads cannot be sent at this time.',
-      });
-      setTimeout(() => setSyncNotice(null), 5000);
+  // Trigger Client to Server Upload (Sends all pending candidate entries together as a whole batch)
+  const syncPendingToServer = useCallback(async (options?: { silent?: boolean; forceAllIfSynced?: boolean }) => {
+    const silent = Boolean(options?.silent);
+    const forceAllIfSynced = options?.forceAllIfSynced ?? false;
+    const isEchoPaused =
+      modeRef.current === 'client' &&
+      (settingsRef.current.clientResponseEnabled === false || clientStorage.getCachedSettings().clientResponseEnabled === false);
+
+    if (isEchoPaused) {
+      if (!silent) {
+        setSyncNotice({
+          type: 'error',
+          message: 'Client responses are currently paused by the server administrator. Uploads cannot be sent at this time.',
+        });
+        setTimeout(() => setSyncNotice(null), 5000);
+      }
       return;
     }
 
-    setIsSyncing(true);
-    setSyncNotice(null);
-    try {
-      const allLocal = clientStorage.getCandidates();
-      const unsynced = clientStorage.getUnsyncedCandidates();
-      const toUpload = unsynced.length > 0 ? unsynced : allLocal;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsOnline(false);
+      if (!silent) {
+        const pendingCount = clientStorage.getUnsyncedCandidates().length;
+        setSyncNotice({
+          type: 'error',
+          message:
+            pendingCount > 0
+              ? `Offline mode: ${pendingCount} candidate(s) saved in pending upload list. All entries will send automatically together when online.`
+              : 'Offline mode: No pending entries to upload.',
+        });
+        setTimeout(() => setSyncNotice(null), 5000);
+      }
+      return;
+    }
 
-      if (toUpload.length === 0) {
+    if (isSyncingRef.current) {
+      queuedAutoSyncRef.current = true;
+      return;
+    }
+
+    const allLocal = clientStorage.getCandidates();
+    const unsynced = clientStorage.getUnsyncedCandidates();
+    const toUpload = unsynced.length > 0 ? unsynced : (forceAllIfSynced ? allLocal : []);
+
+    if (toUpload.length === 0) {
+      if (!silent && forceAllIfSynced) {
         setSyncNotice({
           type: 'success',
           message: 'No candidates enrolled to upload. Enroll athletes first.',
         });
         setTimeout(() => setSyncNotice(null), 3500);
-        return;
       }
+      return;
+    }
 
-      // Read club name and mobile from client storage (club is registered on server only upon approval)
+    isSyncingRef.current = true;
+    setIsSyncing(true);
+    if (!silent) {
+      setSyncNotice(null);
+    }
+
+    try {
       const storedClientClub = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase();
-      const clientClubName = storedClientClub || (toUpload[0]?.club || '').trim().toUpperCase() || 'SELF';
-      const clientClubMobile = (localStorage.getItem('esports_client_club_mobile') || sessionStorage.getItem('esports_client_club_mobile') || (toUpload.find((c: any) => Boolean(c.clubMobile)) as any)?.clubMobile || '').trim();
+      const storedClientMobile = (localStorage.getItem('esports_client_club_mobile') || sessionStorage.getItem('esports_client_club_mobile') || '').trim();
 
-      // Submit upload batch to server staging area
-      const res = await api.submitUpload({
-        club: clientClubName,
-        clubMobile: clientClubMobile || undefined,
-        clientName: 'Mobile Client',
-        candidates: toUpload,
-        totalFees: toUpload.reduce((sum, c) => sum + (c.totalFees || 0), 0),
-        notes: `Uploaded via client portal (${toUpload.length} athletes)`,
+      // Group pending entries by club (normally 1 whole batch containing all pending athletes)
+      const groupedByClub = new Map<string, Candidate[]>();
+      toUpload.forEach((cand) => {
+        const clubKey = (cand.club || storedClientClub || 'SELF').trim().toUpperCase() || 'SELF';
+        const arr = groupedByClub.get(clubKey) || [];
+        arr.push(cand);
+        groupedByClub.set(clubKey, arr);
       });
 
-      // Mark locally as synced
-      clientStorage.markSynced(toUpload.map(c => c.id), new Date().toISOString());
-      setCandidates(sanitizeUniqueCandidates(clientStorage.getCandidates()));
+      let totalUploaded = 0;
+      let lastClubName = storedClientClub || 'SELF';
 
-      // Refresh uploads list
+      for (const [clubKey, groupCandidates] of groupedByClub.entries()) {
+        const groupMobile =
+          storedClientMobile ||
+          (groupCandidates.find((c: any) => Boolean(c.clubMobile)) as any)?.clubMobile ||
+          '';
+
+        await api.submitUpload({
+          club: clubKey,
+          clubMobile: groupMobile || undefined,
+          clientName: 'Mobile Client',
+          candidates: groupCandidates,
+          totalFees: groupCandidates.reduce((sum, c) => sum + (c.totalFees || 0), 0),
+          notes: `Batch upload via client portal (${groupCandidates.length} athlete(s))`,
+        });
+
+        clientStorage.markSynced(groupCandidates.map((c) => c.id), new Date().toISOString());
+        setCandidates(sanitizeUniqueCandidates(clientStorage.getCandidates()));
+        totalUploaded += groupCandidates.length;
+        lastClubName = clubKey;
+      }
+
       const updatedUploads = await api.getUploads().catch(() => []);
       setUploads(updatedUploads);
+      setIsOnline(true);
 
       setSyncNotice({
         type: 'success',
-        message: `Upload successful! ${toUpload.length} athlete(s) for "${clientClubName}" submitted to server. They are now accumulated in the Server Club Uploads Review queue!`,
+        message:
+          totalUploaded > 1
+            ? `Uploaded all ${totalUploaded} pending athlete(s) for "${lastClubName}" to server as a whole batch!`
+            : `Upload successful! ${totalUploaded} athlete(s) for "${lastClubName}" submitted to server review queue!`,
       });
       setTimeout(() => setSyncNotice(null), 6000);
     } catch (err: any) {
-      console.error('Upload failed:', err);
-      setSyncNotice({
-        type: 'error',
-        message: 'Upload failed: ' + (err.message || 'Server connection error'),
-      });
+      console.warn('Upload deferred/failed:', err);
+      if (!silent) {
+        const pendingLeft = clientStorage.getUnsyncedCandidates().length;
+        setSyncNotice({
+          type: 'error',
+          message:
+            pendingLeft > 0
+              ? `Saved locally in pending upload list (${pendingLeft}). Server upload deferred (${err.message || 'Offline'}) — will send together when online.`
+              : 'Upload failed: ' + (err.message || 'Server connection error'),
+        });
+        setTimeout(() => setSyncNotice(null), 5000);
+      }
     } finally {
+      isSyncingRef.current = false;
       setIsSyncing(false);
+      if (queuedAutoSyncRef.current) {
+        queuedAutoSyncRef.current = false;
+        if (
+          clientStorage.getUnsyncedCandidates().length > 0 &&
+          (typeof navigator === 'undefined' || navigator.onLine !== false)
+        ) {
+          setTimeout(() => {
+            syncPendingToServerRef.current({ silent: false, forceAllIfSynced: false });
+          }, 150);
+        }
+      }
     }
+  }, []);
+
+  syncPendingToServerRef.current = syncPendingToServer;
+
+  const handleSyncToServer = async () => {
+    await syncPendingToServer({ silent: false, forceAllIfSynced: true });
   };
 
   // Force full re-upload of all client records to server
@@ -1484,7 +1626,7 @@ export default function App() {
         unsyncedCount={unsyncedCount}
         onSyncTrigger={handleSyncToServer}
         isSyncing={isSyncing}
-        serverOnline={true}
+        serverOnline={isOnline}
         isServerAuthenticated={isServerAuthenticated}
         onPromptPin={() => {
           updateUrlMode('server');
@@ -1618,6 +1760,7 @@ export default function App() {
             }}
             onSyncTrigger={handleSyncToServer}
             isSyncing={isSyncing}
+            isOnline={isOnline}
             onEditCandidate={handleEditCandidate}
             onDeleteCandidate={handleDeleteCandidate}
             onCancelChest={handleCancelCandidateChest}

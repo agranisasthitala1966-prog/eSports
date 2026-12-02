@@ -107,6 +107,9 @@ export const CandidateList: React.FC<CandidateListProps> = ({
   const [togglingDirectKey, setTogglingDirectKey] = useState<string | null>(null);
   const [showActionMenu, setShowActionMenu] = useState(false);
   const actionMenuRef = useRef<HTMLDivElement>(null);
+  const [isClubDropdownOpen, setIsClubDropdownOpen] = useState(false);
+  const [isClubSearchActive, setIsClubSearchActive] = useState(false);
+  const clubComboRef = useRef<HTMLDivElement>(null);
 
   // Auto-remove Event #0 if edited club is not allowed
   useEffect(() => {
@@ -114,6 +117,23 @@ export const CandidateList: React.FC<CandidateListProps> = ({
       setEditSelectedEvents((prev) => prev.filter((n) => n !== 0));
     }
   }, [editingRowKey, editClub, editSelectedEvents]);
+
+  // Close inline club combo dropdown on outside click/touch
+  useEffect(() => {
+    if (!isClubDropdownOpen) return;
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (clubComboRef.current && !clubComboRef.current.contains(e.target as Node)) {
+        setIsClubDropdownOpen(false);
+        setIsClubSearchActive(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, [isClubDropdownOpen]);
 
   // Available heights sorted numerically in inches for inline edit dropdown
   const availableHeights = useMemo(() => {
@@ -124,17 +144,42 @@ export const CandidateList: React.FC<CandidateListProps> = ({
     return Array.from(set).sort((a, b) => parseHeightToInches(a) - parseHeightToInches(b));
   }, [events]);
 
-  // Enrolled club suggestions for inline server-mode Club Name editing
+  // Prefilled unique club names:
+  // - Client mode: collected strictly from local device entries & saved client club
+  // - Server mode: collected from server database clubs & candidates
   const enrolledClubSuggestions = useMemo(() => {
     const clubSet = new Set<string>();
-    clubs.forEach((c) => {
-      if (c.name && c.name.trim()) clubSet.add(c.name.trim().toUpperCase());
-    });
-    candidates.forEach((c) => {
-      if (c.club && c.club.trim()) clubSet.add(c.club.trim().toUpperCase());
-    });
+    if (mode === 'client') {
+      candidates.forEach((c) => {
+        const clubVal = (c.club || '').trim().toUpperCase();
+        if (clubVal) clubSet.add(clubVal);
+      });
+      try {
+        const storedClub = (
+          localStorage.getItem('esports_client_club_name') ||
+          sessionStorage.getItem('esports_client_club_name') ||
+          ''
+        ).trim().toUpperCase();
+        if (storedClub) clubSet.add(storedClub);
+      } catch {}
+    } else {
+      clubs.forEach((c) => {
+        const clubVal = (c.Reg_Club || c.name || '').trim().toUpperCase();
+        if (clubVal) clubSet.add(clubVal);
+      });
+      candidates.forEach((c) => {
+        const clubVal = (c.club || '').trim().toUpperCase();
+        if (clubVal) clubSet.add(clubVal);
+      });
+    }
     return Array.from(clubSet).sort();
-  }, [clubs, candidates]);
+  }, [mode, clubs, candidates]);
+
+  const filteredClubSuggestions = useMemo(() => {
+    const q = editClub.trim().toUpperCase();
+    if (!isClubSearchActive || !q) return enrolledClubSuggestions;
+    return enrolledClubSuggestions.filter((cName) => cName.includes(q));
+  }, [enrolledClubSuggestions, editClub, isClubSearchActive]);
 
   const criteriaGenderDisplay = useMemo(() => {
     if (editGender === 'B') return 'BOYS';
@@ -271,6 +316,8 @@ export const CandidateList: React.FC<CandidateListProps> = ({
     setCancelConfirmId(null);
     setEditingRowKey(null);
     setEditErrorMsg(null);
+    setIsClubDropdownOpen(false);
+    setIsClubSearchActive(false);
     setExpandedRowId((prev) => (prev === rowKey ? null : rowKey));
   };
 
@@ -284,7 +331,9 @@ export const CandidateList: React.FC<CandidateListProps> = ({
     setExpandedRowId(rowKey);
     setEditingRowKey(rowKey);
     setEditName(cand.name || '');
-    setEditClub(cand.club || '');
+    setEditClub((cand.club || '').trim().toUpperCase());
+    setIsClubDropdownOpen(false);
+    setIsClubSearchActive(false);
     setEditHeight(cand.height || 'ALL');
 
     const g = (cand.gender || '').toUpperCase();
@@ -307,6 +356,8 @@ export const CandidateList: React.FC<CandidateListProps> = ({
     setEditingRowKey(null);
     setEditErrorMsg(null);
     setIsSavingEdit(false);
+    setIsClubDropdownOpen(false);
+    setIsClubSearchActive(false);
   };
 
   const handleEditNameChange = (val: string, cand: Candidate) => {
@@ -391,10 +442,7 @@ export const CandidateList: React.FC<CandidateListProps> = ({
       return;
     }
 
-    const targetClub =
-      mode === 'client'
-        ? ((cand.club || '').trim().toUpperCase() || 'SELF')
-        : editClub.trim().toUpperCase() || 'SELF';
+    const targetClub = editClub.trim().toUpperCase() || 'SELF';
 
     if (editSelectedEvents.includes(0) && !isClubAllowedForEvent0(targetClub)) {
       setEditErrorMsg('Event #0 is restricted to Sasthitala Agrani, Agrani, SA, or Sasthitala club members only.');
@@ -1151,7 +1199,9 @@ export const CandidateList: React.FC<CandidateListProps> = ({
           <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1">
             <div className="w-6 sm:w-7 text-center shrink-0">Sl.</div>
             <div className="w-10 sm:w-11 text-center shrink-0">{mode === 'client' ? 'No.' : 'Chest'}</div>
-            <div className="flex-1 min-w-0">{mode === 'client' ? 'Name' : 'Name & Club'}</div>
+            <div className="flex-1 min-w-0">
+              {mode === 'client' && settings?.clientResponseEnabled === false ? 'Name' : 'Name & Club'}
+            </div>
           </div>
           <div className="w-8 text-right shrink-0 text-[11px] font-bold text-slate-600 pr-0.5">
             Info
@@ -1255,7 +1305,11 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                           }}
                           aria-expanded={isExpanded}
                           title={isExpanded ? `Minimize details for ${cand.name}` : `Expand details for ${cand.name}`}
-                          className={`block w-full text-left font-extrabold text-xs sm:text-sm uppercase tracking-wide truncate leading-snug pt-0.5 cursor-pointer touch-manipulation transition-colors focus:outline-hidden ${
+                          className={`block w-full text-left font-extrabold text-xs sm:text-sm uppercase tracking-wide truncate focus:outline-hidden cursor-pointer touch-manipulation transition-colors ${
+                            mode === 'client' && settings?.clientResponseEnabled !== false
+                              ? 'pt-0 leading-[14px] sm:leading-[16px]'
+                              : 'leading-snug pt-0.5'
+                          } ${
                             isExpanded
                               ? 'text-blue-700'
                               : 'text-slate-900 hover:text-amber-900'
@@ -1263,10 +1317,16 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                         >
                           {cand.name}
                         </button>
-                        {mode !== 'client' && (
+                        {mode !== 'client' ? (
                           <div className="text-[11px] sm:text-xs text-slate-600 font-semibold uppercase truncate leading-tight mt-0.5">
                             {cand.club || 'INDEPENDENT'}
                           </div>
+                        ) : (
+                          settings?.clientResponseEnabled !== false && (
+                            <div className="text-[10px] sm:text-[11px] text-slate-600 font-semibold uppercase truncate leading-[12px] mt-[2px]">
+                              {cand.club || 'SELF'}
+                            </div>
+                          )
                         )}
                       </div>
                     </div>
@@ -1299,7 +1359,7 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                       return (
                         <div className="mt-2 pt-2.5 border-t border-blue-300/80 space-y-2.5 animate-in fade-in duration-150">
                           <div className="bg-white/95 border border-amber-400 rounded-xl p-2.5 sm:p-3 shadow-xs space-y-2.5">
-                            {/* Name & Club Inputs */}
+                            {/* Name & Club Inputs: stacked vertically below Candidate Name in client mode; 2-col on server desktop */}
                             <div className={`grid gap-2 ${mode !== 'client' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'}`}>
                               <div>
                                 <label className="block text-[10px] font-bold text-slate-600 uppercase mb-0.5">
@@ -1314,26 +1374,95 @@ export const CandidateList: React.FC<CandidateListProps> = ({
                                 />
                               </div>
 
-                              {mode !== 'client' && (
-                                <div>
-                                  <label className="block text-[10px] font-bold text-slate-600 uppercase mb-0.5">
-                                    Club Name
-                                  </label>
+                              <div ref={clubComboRef} className="relative">
+                                <label
+                                  htmlFor={mode === 'client' ? 'client-inline-edit-club-input' : 'server-inline-edit-club-input'}
+                                  className="block text-[10px] font-bold text-slate-600 uppercase mb-0.5"
+                                >
+                                  Club Name
+                                </label>
+                                <div className="relative flex items-center">
                                   <input
+                                    id={mode === 'client' ? 'client-inline-edit-club-input' : 'server-inline-edit-club-input'}
                                     type="text"
-                                    list="inline-edit-clubs-datalist"
+                                    role="combobox"
+                                    aria-expanded={isClubDropdownOpen}
+                                    aria-autocomplete="list"
                                     value={editClub}
-                                    onChange={(e) => setEditClub(e.target.value.toUpperCase())}
+                                    onFocus={() => {
+                                      setIsClubSearchActive(false);
+                                      setIsClubDropdownOpen(true);
+                                    }}
+                                    onChange={(e) => {
+                                      setEditClub(e.target.value.toUpperCase());
+                                      setIsClubSearchActive(true);
+                                      setIsClubDropdownOpen(true);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') {
+                                        setIsClubDropdownOpen(false);
+                                        setIsClubSearchActive(false);
+                                      } else if (e.key === 'Enter') {
+                                        setIsClubDropdownOpen(false);
+                                        setIsClubSearchActive(false);
+                                      }
+                                    }}
                                     placeholder="CLUB NAME (Blank = SELF)"
-                                    className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-300 focus:border-amber-500 focus:bg-white text-slate-950 font-bold text-xs sm:text-sm uppercase focus:outline-hidden"
+                                    className="w-full pl-2.5 pr-8 py-1.5 rounded-lg bg-slate-50 border border-slate-300 focus:border-amber-500 focus:bg-white text-slate-950 font-bold text-xs sm:text-sm uppercase focus:outline-hidden"
                                   />
-                                  <datalist id="inline-edit-clubs-datalist">
-                                    {enrolledClubSuggestions.map((cName) => (
-                                      <option key={cName} value={cName} />
-                                    ))}
-                                  </datalist>
+                                  <button
+                                    type="button"
+                                    tabIndex={-1}
+                                    aria-label="Toggle club list"
+                                    onClick={() => {
+                                      setIsClubSearchActive(false);
+                                      setIsClubDropdownOpen((prev) => !prev);
+                                    }}
+                                    className="absolute right-1 p-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-200/80 transition-colors cursor-pointer"
+                                  >
+                                    {isClubDropdownOpen ? (
+                                      <ChevronUp className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronDown className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
                                 </div>
-                              )}
+
+                                {isClubDropdownOpen && filteredClubSuggestions.length > 0 && (
+                                  <ul
+                                    role="listbox"
+                                    aria-label="Unique club names"
+                                    className="absolute left-0 right-0 top-full mt-1 z-40 max-h-40 overflow-y-auto bg-white border border-slate-300 rounded-lg shadow-xl py-1 divide-y divide-slate-100"
+                                  >
+                                    {filteredClubSuggestions.map((cName) => {
+                                      const isCurrent = cName === editClub.trim().toUpperCase();
+                                      return (
+                                        <li key={cName}>
+                                          <button
+                                            type="button"
+                                            role="option"
+                                            aria-selected={isCurrent}
+                                            onMouseDown={(e) => e.preventDefault()}
+                                            onClick={() => {
+                                              setEditClub(cName);
+                                              setIsClubDropdownOpen(false);
+                                              setIsClubSearchActive(false);
+                                            }}
+                                            className={`w-full text-left px-2.5 py-1.5 text-xs font-bold uppercase flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                                              isCurrent
+                                                ? 'bg-amber-100 text-amber-950'
+                                                : 'text-slate-800 hover:bg-slate-100'
+                                            }`}
+                                          >
+                                            <span className="truncate">{cName}</span>
+                                            {isCurrent && <Check className="w-3.5 h-3.5 text-amber-700 shrink-0" />}
+                                          </button>
+                                        </li>
+                                      );
+                                    })}
+                                  </ul>
+                                )}
+                              </div>
                             </div>
 
                             {/* Height, Gender & Fee Status */}

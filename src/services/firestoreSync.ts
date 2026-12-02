@@ -447,7 +447,7 @@ export const firestoreSync = {
     return onSnapshot(docRef, (snapshot) => {
       if (snapshot.exists()) {
         callback({ ...INITIAL_SETTINGS, ...(snapshot.data() as SportsMeetSettings) });
-      } else {
+      } else if (!snapshot.metadata.fromCache) {
         callback(INITIAL_SETTINGS);
       }
     }, (err) => {
@@ -464,7 +464,9 @@ export const firestoreSync = {
     const colRef = collection(db, EVENTS_COL);
     return onSnapshot(colRef, (snapshot) => {
       if (snapshot.empty) {
-        callback([]);
+        if (!snapshot.metadata.fromCache) {
+          callback([]);
+        }
         return;
       }
       const itemsMap = new Map<number, SportEvent>();
@@ -608,6 +610,9 @@ export const firestoreSync = {
     notes?: string;
     clubMobile?: string;
   }): Promise<{ success: boolean; message: string; upload: ClientUpload }> {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Client is offline. Data kept in pending upload list.');
+    }
     assertCloudWritable();
     const targetClub = (data.club || data.candidates[0]?.club || 'Independent / Unattached').trim();
     const now = new Date().toISOString();
@@ -629,8 +634,16 @@ export const firestoreSync = {
     });
 
     try {
+      const withTimeout = <T,>(promise: Promise<T>, ms = 9000): Promise<T> =>
+        Promise.race([
+          promise,
+          new Promise<T>((_, reject) =>
+            setTimeout(() => reject(new Error('Network timeout while sending upload to cloud')), ms)
+          ),
+        ]);
+
       // Check if there is an existing pending upload for this club in Firestore
-      const uploadsSnap = await getDocs(collection(db, UPLOADS_COL));
+      const uploadsSnap = await withTimeout(getDocs(collection(db, UPLOADS_COL)));
       let existingDoc: { id: string; data: ClientUpload } | null = null;
       uploadsSnap.forEach((d) => {
         const item = d.data() as ClientUpload;
@@ -668,7 +681,7 @@ export const firestoreSync = {
           totalFees: updatedCandidates.reduce((sum, c) => sum + (Number(c.totalFees) || 0), 0),
         };
 
-        await setDoc(doc(db, UPLOADS_COL, (existingDoc as any).id), sanitizeForFirestore(updatedBatch));
+        await withTimeout(setDoc(doc(db, UPLOADS_COL, (existingDoc as any).id), sanitizeForFirestore(updatedBatch)));
 
         return {
           success: true,
@@ -689,7 +702,7 @@ export const firestoreSync = {
           notes: data.notes || '',
         };
 
-        await setDoc(doc(db, UPLOADS_COL, uploadId), sanitizeForFirestore(newUpload));
+        await withTimeout(setDoc(doc(db, UPLOADS_COL, uploadId), sanitizeForFirestore(newUpload)));
 
         return {
           success: true,
@@ -1986,6 +1999,9 @@ export const firestoreSync = {
     candidates: Candidate[];
     source: 'firestore';
   }> {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Client is offline');
+    }
     const fetchCol = async (colName: string) => {
       try {
         return await getDocsFromServer(collection(db, colName));

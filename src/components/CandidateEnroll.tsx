@@ -32,6 +32,7 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronUp,
+  WifiOff,
 } from 'lucide-react';
 import { EventHeat, EventResult } from '../types';
 import {
@@ -58,6 +59,7 @@ interface CandidateEnrollProps {
   onNavigateToCandidates: () => void;
   onSyncTrigger: () => void;
   isSyncing?: boolean;
+  isOnline?: boolean;
   onEditCandidate?: (cand: Candidate) => void;
   onDeleteCandidate?: (id: string) => Promise<void> | void;
   onCancelChest?: (id: string) => Promise<void> | void;
@@ -445,6 +447,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   onNavigateToCandidates,
   onSyncTrigger,
   isSyncing = false,
+  isOnline = true,
   onEditCandidate,
   onDeleteCandidate,
   onCancelChest,
@@ -1214,12 +1217,15 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
         clubMobile: mode === 'client' ? clientClubMobile.trim() : undefined,
       });
 
+      const isCurrentlyOffline = !isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false);
       setFeedbackMsg({
         type: 'success',
         text: candidateToEdit
           ? `Candidate "${name.toUpperCase()}" updated successfully!`
           : mode === 'client'
-          ? `Candidate "${name.toUpperCase()}" saved locally (#${assignedChest}). Official chest number will generate upon Server Sync.`
+          ? isCurrentlyOffline
+            ? `Candidate "${name.toUpperCase()}" saved locally & queued in Pending Upload (#${assignedChest}). Keep enrolling — all data will send together when online.`
+            : `Candidate "${name.toUpperCase()}" saved locally (#${assignedChest}). Official chest number will generate upon Server Sync.`
           : `Candidate "${name.toUpperCase()}" enrolled with Server Chest #${assignedChest}!`,
       });
 
@@ -1736,7 +1742,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
             <div className="flex items-center gap-2 min-w-0">
               <UserPlus className={`w-3.5 h-3.5 shrink-0 ${isEnrollSectionExpanded ? 'text-amber-400' : 'text-[#0d356b]'}`} />
               <span className={`text-xs sm:text-sm font-bold truncate ${isEnrollSectionExpanded ? 'text-slate-100' : 'text-slate-900'}`}>
-                Candidate Enrollment
+                {isEnrollSectionExpanded ? 'Candidate Enrollment' : 'প্রতিযোগীর নাম নথিভুক্ত করুন'}
               </span>
             </div>
             <button
@@ -2439,6 +2445,19 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
             </div>
           )}
 
+          {(!isOnline || (typeof navigator !== 'undefined' && navigator.onLine === false)) && (
+            <div
+              id="client-offline-queue-banner"
+              role="status"
+              className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-center gap-1.5 shadow-2xs"
+            >
+              <WifiOff className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>
+                Offline Mode: Keep enrolling — entries save locally &amp; in Pending Upload ({unsyncedCount}) and will send all together when online.
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-12 gap-2">
             <button
               type="button"
@@ -2454,7 +2473,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
               <span className="flex items-center justify-center gap-0.5 truncate">
                 <span>Edit/</span>
                 <Eye className="w-3.5 h-3.5 shrink-0 inline text-slate-100" />
-                <span>({stats.count})</span>
+                <span>({mode === 'client' ? candidates.length : stats.count})</span>
               </span>
             </button>
 

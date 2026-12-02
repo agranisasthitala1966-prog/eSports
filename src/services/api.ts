@@ -210,24 +210,40 @@ export const api = {
     if (cachedSettings && cachedSettings.clientResponseEnabled === false) {
       throw new Error('Client response submission is paused by the server administrator.');
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Offline: Saved locally in pending upload list.');
+    }
+
+    const fetchWithTimeout = async (url: string, init: RequestInit, timeoutMs = 8000) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...init, signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
 
     try {
       // 1. Write to Cloud Firestore so any device/container in the world sees it instantly
       const cloudRes = await firestoreSync.submitUpload(data);
       // 2. Forward to Express backend with the exact same upload ID
-      await fetch(`${API_BASE}/uploads`, {
+      await fetchWithTimeout(`${API_BASE}/uploads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...data, id: cloudRes.upload.id }),
-      }).catch(() => {});
+      }, 4000).catch(() => {});
       return cloudRes;
     } catch (firestoreErr) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw new Error('Offline: Saved locally in pending upload list.');
+      }
       console.warn('[Firestore] Falling back to REST API for upload:', firestoreErr);
-      const res = await fetch(`${API_BASE}/uploads`, {
+      const res = await fetchWithTimeout(`${API_BASE}/uploads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
-      });
+      }, 8000);
       if (!res.ok) {
         const err = await res.json().catch(() => ({ error: 'Upload submission failed' }));
         throw new Error(err.error || 'Upload submission failed');
@@ -397,6 +413,9 @@ export const api = {
   // Single Consolidated Bootstrap: Always load directly from Live Cloud Firestore first
   // so Google AI Studio preview, live app, desktop, and mobile always share identical live records.
   async getBootstrap() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      throw new Error('Offline');
+    }
     try {
       const live = await firestoreSync.fetchLiveBootstrap();
       return {
@@ -404,10 +423,22 @@ export const api = {
         lastUpdated: new Date().toISOString(),
       };
     } catch (err) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        throw err;
+      }
       console.warn('[Firestore] Live bootstrap fallback to server API:', err);
-      const res = await fetch(`${API_BASE}/bootstrap?t=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error('Failed to fetch app bootstrap state');
-      return res.json();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch(`${API_BASE}/bootstrap?t=${Date.now()}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error('Failed to fetch app bootstrap state');
+        return res.json();
+      } finally {
+        clearTimeout(timer);
+      }
     }
   },
 
