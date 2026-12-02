@@ -236,7 +236,7 @@ export const api = {
     }
   },
 
-  async mergeUpload(id: string): Promise<{ success: boolean; message: string; mergedCandidates: Candidate[]; totalServerCandidates: number; upload: ClientUpload }> {
+  async mergeUpload(id: string): Promise<{ success: boolean; message: string; mergedCandidates: Candidate[]; skippedDuplicates?: Candidate[]; totalServerCandidates: number; upload: ClientUpload }> {
     let cloudRes: any = null;
     try {
       cloudRes = await firestoreSync.mergeUpload(id);
@@ -246,8 +246,9 @@ export const api = {
     if (cloudRes) {
       return {
         ...cloudRes,
-        mergedCandidates: cloudRes.upload.candidates,
-        totalServerCandidates: cloudRes.upload.candidates.length,
+        mergedCandidates: cloudRes.mergedCandidates || (cloudRes.upload?.candidates || []).filter((c: any) => c.merged || c.status === 'merged'),
+        skippedDuplicates: cloudRes.skippedDuplicates || [],
+        totalServerCandidates: (cloudRes.mergedCandidates || []).length,
       };
     }
     if (!res || !res.ok) {
@@ -338,16 +339,25 @@ export const api = {
 
   async mergeSingleUploadCandidate(id: string, candId: string): Promise<{ success: boolean; message: string; candidate: Candidate }> {
     let cloudRes: any = null;
+    let cloudErr: any = null;
     try {
       cloudRes = await firestoreSync.mergeSingleUploadCandidate(id, candId);
-    } catch {}
+    } catch (err: any) {
+      cloudErr = err;
+      if (err?.isDuplicate) {
+        throw err;
+      }
+    }
 
     const res = await fetch(`${API_BASE}/uploads/${encodeURIComponent(id)}/merge-single/${encodeURIComponent(candId)}`, {
       method: 'POST',
     }).catch(() => null);
 
     if (cloudRes) return cloudRes;
-    if (!res || !res.ok) throw new Error('Failed to merge candidate');
+    if (!res || !res.ok) {
+      const errBody = res ? await res.json().catch(() => null) : null;
+      throw new Error(errBody?.error || cloudErr?.message || 'Failed to merge candidate');
+    }
     return res.json();
   },
 

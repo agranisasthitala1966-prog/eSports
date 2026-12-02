@@ -317,13 +317,14 @@ class EscPosEncoder {
   }
 
   tableRow(col1: string, col2: string, col3: string, boldCol2: boolean = false, maxLines: 1 | 2 = 2): this {
-    // Tighter 30-col layout safe for 58mm printer matching HTML preview:
+    // Tighter layout safe for 58mm printer matching HTML preview:
     // col1: SL or RK (3 chars + ' ' = 4 cols, e.g. "1  " or "1st")
-    // col2: CH (4 chars + ' ' = 5 cols, e.g. "101 ")
+    // col2: CH (3 chars + ' ' = 4 cols, e.g. "101 ")
     // col3: ATHLETE (CLUB) (1 or up to 2 lines, truncated with '...' if longer)
     const c1 = (col1.trim() + '   ').slice(0, 3);
-    const c2 = (col2.trim() + '    ').slice(0, 4);
-    const maxC3 = Math.max(10, this.lineWidth - 9);
+    const trimmedC2 = col2.trim();
+    const c2 = trimmedC2.length > 3 ? trimmedC2.slice(0, 4) : (trimmedC2 + '   ').slice(0, 3);
+    const maxC3 = Math.max(10, this.lineWidth - 8);
     const rawC3 = col3.replace(/\s+/g, ' ').trim();
 
     let line1 = rawC3;
@@ -355,7 +356,7 @@ class EscPosEncoder {
       this.line(`${c1} ${c2} ${line1}`);
     }
     if (line2) {
-      this.line(`         ${line2}`);
+      this.line(`        ${line2}`);
     }
     return this;
   }
@@ -589,32 +590,52 @@ export async function buildEscPosFromReceiptElement(
     encoder.line('Top 3 Clubs');
     encoder.dashedLine();
 
-    // Table Column Headers: RK, CLUB, G, S, B, T
+    // Table Column Headers: RK, Club
     encoder.setAlign('left');
     encoder.setBold(false);
-    encoder.line('RK   CLUB           G  S  B   T');
+    encoder.line('RK  Club');
     encoder.doubleLine();
 
     // Team Rows (matches space-y-1)
     const teamRows = receiptElement.querySelectorAll('.space-y-1 > div, [class*="space-y-1"] > div');
     teamRows.forEach((row, idx) => {
       const rk = row.querySelector('span:first-child')?.textContent?.trim() || '1ST';
-      const club = row.querySelector('.flex-1')?.textContent?.trim() || '';
+      const clubEl = row.querySelector('.thermal-champ-club-name') || row.querySelector('.flex-1 > div:first-child') || row.querySelector('.flex-1');
+      const club = clubEl?.textContent?.trim() || '';
       const g = row.querySelector('.thermal-champ-g')?.textContent?.trim() || '0';
       const s = row.querySelector('.thermal-champ-s')?.textContent?.trim() || '0';
       const b = row.querySelector('.thermal-champ-b')?.textContent?.trim() || '0';
       const pts = row.querySelector('.thermal-champ-t')?.textContent?.trim() || '0';
 
-      const rkCol = (rk + '     ').slice(0, 5);
+      const rkCol = (rk + '    ').slice(0, 4);
+      const maxClubWidth = Math.max(12, lineWidth - 4);
       const rawClub = club.replace(/\s+/g, ' ').trim().toUpperCase();
-      const clubCol = (rawClub.length > 14 ? rawClub.slice(0, 11).trimEnd() + '...' : rawClub).padEnd(14, ' ');
-      const medalsCol = `${g.padStart(2, ' ')} ${s.padStart(2, ' ')} ${b.padStart(2, ' ')} ${pts.padStart(3, ' ')}`;
+
+      let clubLine1 = rawClub;
+      let clubLine2 = '';
+      if (rawClub.length > maxClubWidth) {
+        let splitIdx = rawClub.lastIndexOf(' ', maxClubWidth);
+        if (splitIdx <= 2) splitIdx = maxClubWidth;
+        clubLine1 = rawClub.slice(0, splitIdx).trimEnd();
+        const rest = rawClub.slice(splitIdx).trimStart();
+        if (rest) {
+          clubLine2 = rest.length > maxClubWidth
+            ? rest.slice(0, Math.max(1, maxClubWidth - 3)).trimEnd() + '...'
+            : rest;
+        }
+      }
 
       encoder.setAlign('left');
       encoder.setBold(idx === 0);
       encoder.text(rkCol);
-      encoder.text(`${clubCol} ${medalsCol}`);
-      encoder.line();
+      encoder.line(clubLine1);
+      if (clubLine2) {
+        encoder.line(`    ${clubLine2}`);
+      }
+      encoder.setBold(false);
+      encoder.text(`    G ${g} / S ${s} / B ${b} / `);
+      encoder.setBold(true);
+      encoder.line(`T ${pts}`);
       encoder.setBold(false);
       encoder.dottedLine();
     });
@@ -846,8 +867,8 @@ export async function buildEscPosFromReceiptElement(
 
     // Strip redundant "RANKING LIST" so it is never printed twice on the second line
     evtLine = evtLine.replace(/^(?:RANKING\s*LIST|RESULTS|HIT\s*LIST|FINAL\s*LIST)\s*/i, '').trim();
-    evtLine = evtLine.replace(/(?:EVT|EVENT)\s*#?\s*(\d+)/gi, 'Evt $1');
-    evtLine = evtLine.replace(/^#?\s*(\d+)\s*:/i, 'Evt $1:');
+    evtLine = evtLine.replace(/(?:EVT|EVENT|E)\s*#?\s*(\d+)/gi, 'E$1');
+    evtLine = evtLine.replace(/^#?\s*(\d+)\s*:/i, 'E$1:');
     evtLine = evtLine.replace(/\(\s*ALL\s*[•\-–]\s*([A-Z]+)\s*\)/i, ': $1');
     evtLine = evtLine.replace(/\(\s*ALL\s*\)/i, '');
     evtLine = evtLine.replace(/\s+/g, ' ').trim();
@@ -858,7 +879,7 @@ export async function buildEscPosFromReceiptElement(
       const wrappedEvt = wrapEventTitle(evtLine, lineWidth);
       wrappedEvt.forEach((wLine, idx) => {
         if (idx === 0) {
-          const m = wLine.match(/^(Evt\s+\d+)(.*)$/i);
+          const m = wLine.match(/^(E\d+)(.*)$/i);
           if (m) {
             encoder.setBold(true);
             encoder.text(m[1].toUpperCase());
@@ -877,9 +898,9 @@ export async function buildEscPosFromReceiptElement(
     encoder.setAlign('left');
     encoder.setBold(false);
     if (isBroadJump) {
-      encoder.line('RK  CH   ATHLETE (CLUB)   JUMP');
+      encoder.line('RK  CH  ATHLETE (CLUB)    JUMP');
     } else {
-      encoder.line('RK  CH   ATHLETE (CLUB)');
+      encoder.line('RK  CH  ATHLETE (CLUB)');
     }
     encoder.doubleLine();
 
@@ -906,11 +927,11 @@ export async function buildEscPosFromReceiptElement(
 
       if (isBroadJump && jump) {
         const rkStr = (rank + '   ').slice(0, 3) + ' ';
-        const chStr = (ch + '    ').slice(0, 4) + ' ';
+        const chStr = (ch.length > 3 ? ch.slice(0, 4) : (ch + '   ').slice(0, 3)) + ' ';
         const jmWidth = Math.max(6, Math.min(10, jump.length));
         const jmStr = jump.slice(0, jmWidth).padStart(jmWidth, ' ');
-        const maxLine1 = Math.max(6, lineWidth - 9 - jmWidth - 1);
-        const maxLine2 = Math.max(10, lineWidth - 9);
+        const maxLine1 = Math.max(6, lineWidth - 8 - jmWidth - 1);
+        const maxLine2 = Math.max(10, lineWidth - 8);
 
         let line1 = combinedAthlete;
         let line2 = '';
@@ -932,7 +953,7 @@ export async function buildEscPosFromReceiptElement(
         encoder.text(chStr);
         encoder.line(`${line1.padEnd(maxLine1, ' ')} ${jmStr}`);
         if (line2) {
-          encoder.line(`         ${line2}`);
+          encoder.line(`        ${line2}`);
         }
       } else {
         encoder.tableRow(rank, ch, combinedAthlete, false);
@@ -998,8 +1019,8 @@ export async function buildEscPosFromReceiptElement(
     let evtLine = evtEl?.textContent?.trim() || '';
     if (evtLine) {
       evtLine = evtLine.replace(new RegExp(`^(?:${docType}|HIT\\s*LIST|FINAL\\s*LIST|RANKING\\s*LIST)\\s*`, 'i'), '').trim();
-      evtLine = evtLine.replace(/(?:EVT|EVENT)\s*#?\s*(\d+)/gi, 'Evt $1');
-      evtLine = evtLine.replace(/^#?\s*(\d+)\s*:/i, 'Evt $1:');
+      evtLine = evtLine.replace(/(?:EVT|EVENT|E)\s*#?\s*(\d+)/gi, 'E$1');
+      evtLine = evtLine.replace(/^#?\s*(\d+)\s*:/i, 'E$1:');
       evtLine = evtLine.replace(/\(\s*ALL\s*[•\-–]\s*([A-Z]+)\s*\)/i, ': $1');
       evtLine = evtLine.replace(/\(\s*ALL\s*\)/i, '');
       evtLine = evtLine.replace(/\s+/g, ' ').trim();
@@ -1015,7 +1036,7 @@ export async function buildEscPosFromReceiptElement(
       const wrappedEvt = wrapEventTitle(evtLine, lineWidth);
       wrappedEvt.forEach((wLine, idx) => {
         if (idx === 0) {
-          const m = wLine.match(/^(Evt\s+\d+)(.*)$/i);
+          const m = wLine.match(/^(E\d+)(.*)$/i);
           if (m) {
             encoder.setBold(true);
             encoder.text(m[1].toUpperCase());

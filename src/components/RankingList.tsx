@@ -1239,7 +1239,7 @@ export const RankingList: React.FC<RankingListProps> = ({
               <div className="text-center py-0.5 tracking-tight text-black leading-tight">
                 <div className="font-bold uppercase">RANKING LIST</div>
                 <div className="thermal-event-details font-normal mt-0.5 uppercase tracking-tight break-words leading-tight">
-                  <span className="thermal-event-no font-bold">EVT {evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
+                  <span className="thermal-event-no font-bold">E{evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
                 </div>
               </div>
 
@@ -1249,13 +1249,13 @@ export const RankingList: React.FC<RankingListProps> = ({
               {/* Table Column Headers */}
               <div className="flex items-center font-normal text-black uppercase pt-1">
                 <span className="w-[2.2em] text-left shrink-0">RK</span>
-                <span className="w-[2.6em] text-left shrink-0">CH</span>
-                <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                <span className="w-[2.3em] text-left shrink-0">CH</span>
+                <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                 {isBroadJump && (
                   <span className="text-right pl-1 shrink-0">JMP</span>
                 )}
               </div>
-              <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+              <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
               {/* Ranked Athletes List with dotted separators */}
               <div className="space-y-0 text-black">
@@ -1272,18 +1272,20 @@ export const RankingList: React.FC<RankingListProps> = ({
                     const jumpVal = isBroadJump ? (f.jumpRecord || f.resultValue || '—') : undefined;
                     return (
                       <div key={f.chestNo}>
-                        <div className="flex items-start py-1 text-black leading-tight">
+                        <div className="flex items-start py-[1px] text-black leading-[1.15]">
                           <span className="w-[2.2em] text-left font-normal shrink-0">
                             {getRankPosLabel(f.position, idx)}
                           </span>
-                          <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">
+                          <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">
                             {f.chestNo}
                           </span>
-                          <div className="flex-1 min-w-0 text-left font-normal uppercase pl-1">
+                          <div className="flex-1 min-w-0 text-left font-normal uppercase pl-0.5">
                             <ThermalTwoLineRecord
                               text={athleteDisplay}
                               rightText={jumpVal}
                               rightClassName="thermal-jump-record whitespace-nowrap"
+                              textClassName="thermal-athlete-col-sm"
+                              className="!leading-[1.15]"
                               deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
                             />
                           </div>

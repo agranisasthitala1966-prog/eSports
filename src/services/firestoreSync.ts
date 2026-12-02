@@ -703,7 +703,13 @@ export const firestoreSync = {
     }
   },
 
-  async mergeUpload(uploadId: string): Promise<{ success: boolean; message: string; upload: ClientUpload }> {
+  async mergeUpload(uploadId: string): Promise<{
+    success: boolean;
+    message: string;
+    upload: ClientUpload;
+    mergedCandidates: Candidate[];
+    skippedDuplicates: Candidate[];
+  }> {
     assertCloudWritable();
     try {
       const uploadRef = doc(db, UPLOADS_COL, uploadId);
@@ -718,6 +724,15 @@ export const firestoreSync = {
       const serverCandidates: Candidate[] = [];
       candSnap.forEach((d) => serverCandidates.push(d.data() as Candidate));
 
+      const activeServerNames = new Set<string>();
+      const activeServerIds = new Set<string>();
+      serverCandidates.forEach((sc) => {
+        if (!sc || sc.isCancelled || sc.status === 'cancelled') return;
+        const n = (sc.name || '').trim().toUpperCase();
+        if (n) activeServerNames.add(n);
+        if (sc.id) activeServerIds.add(sc.id);
+      });
+
       const sDoc = await getDoc(doc(db, SETTINGS_COL, SETTINGS_DOC_ID));
       const startChest = (sDoc.exists() && sDoc.data()?.autoChestStart) ? Number(sDoc.data().autoChestStart) : 101;
 
@@ -728,6 +743,8 @@ export const firestoreSync = {
       }
 
       const updatedCandidates: Candidate[] = [];
+      const mergedCandidates: Candidate[] = [];
+      const skippedDuplicates: Candidate[] = [];
       const approvedClubs = new Set<string>();
 
       for (const cand of (upload.candidates || [])) {
@@ -736,22 +753,35 @@ export const firestoreSync = {
           continue;
         }
 
-        // Check if candidate already exists in official candidates
-        const existingCand = serverCandidates.find(
-          (c) => c.id === cand.id || (c.name && cand.name && (c.name || '').trim().toUpperCase() === (cand.name || '').trim().toUpperCase() && (c.club || '').trim().toUpperCase() === (upload.club || '').trim().toUpperCase())
-        );
-
-        let officialChest: number;
-        if (existingCand && Number(existingCand.chestNo) >= 101) {
-          officialChest = Number(existingCand.chestNo);
-        } else {
-          officialChest = nextChest++;
+        if (cand.merged || cand.status === 'merged') {
+          updatedCandidates.push(cand);
+          continue;
         }
+
+        const candNameUpper = (cand.name || '').trim().toUpperCase();
+        const isDuplicate =
+          (candNameUpper && activeServerNames.has(candNameUpper)) ||
+          (cand.id && activeServerIds.has(cand.id));
+
+        if (isDuplicate) {
+          // Exclude duplicate candidate from merging and keep it in pending list
+          const { chestNo: _discardChestNo, ...restCand } = cand as any;
+          const pendingDuplicate: Candidate = {
+            ...restCand,
+            merged: false,
+            status: 'pending',
+          };
+          updatedCandidates.push(pendingDuplicate);
+          skippedDuplicates.push(pendingDuplicate);
+          continue;
+        }
+
+        const officialChest = nextChest++;
+        const resolvedClub = (cand.club || upload.club || 'SELF').trim().toUpperCase() || 'SELF';
 
         const mergedCand: Candidate = {
           ...cand,
-          id: existingCand ? existingCand.id : cand.id,
-          club: cand.club || upload.club,
+          club: resolvedClub,
           chestNo: officialChest,
           localRecordNo: cand.localRecordNo || cand.chestNo || 1,
           merged: true,
@@ -763,17 +793,33 @@ export const firestoreSync = {
 
         // Persist to official candidates collection
         await setDoc(doc(db, CANDIDATES_COL, mergedCand.id), sanitizeForFirestore(mergedCand));
+        if (candNameUpper) activeServerNames.add(candNameUpper);
+        if (mergedCand.id) activeServerIds.add(mergedCand.id);
+
         updatedCandidates.push(mergedCand);
-        const approvedClubName = String(mergedCand.club || upload.club || '').trim().toUpperCase();
-        if (approvedClubName && !['SELF', 'INDEPENDENT', 'INDEPENDENT / UNATTACHED'].includes(approvedClubName)) {
-          approvedClubs.add(approvedClubName);
+        mergedCandidates.push(mergedCand);
+
+        if (resolvedClub && !['SELF', 'INDEPENDENT', 'INDEPENDENT / UNATTACHED'].includes(resolvedClub)) {
+          approvedClubs.add(resolvedClub);
         }
       }
 
+      const hasPending = updatedCandidates.some((c) => !c.merged && c.status !== 'rejected');
+      const hasMerged = updatedCandidates.some((c) => Boolean(c.merged) || c.status === 'merged');
+      // Approval NEVER turns a batch into 'rejected'; pending duplicates keep batch 'pending',
+      // and any batch with merged candidates (including SELF) becomes 'merged' once no pending remain.
+      const nextStatus: ClientUpload['status'] = hasPending
+        ? 'pending'
+        : hasMerged
+        ? 'merged'
+        : upload.status === 'rejected'
+        ? 'rejected'
+        : 'pending';
+
       const mergedUpload: ClientUpload = {
         ...upload,
-        status: approvedClubs.size > 0 ? 'merged' : 'rejected',
-        mergedAt: now,
+        status: nextStatus,
+        ...(mergedCandidates.length > 0 ? { mergedAt: now } : {}),
         reviewedAt: now,
         candidates: updatedCandidates,
       };
@@ -791,10 +837,26 @@ export const firestoreSync = {
         } as Club, { preserveExistingMobileIfEmpty: true }).catch(() => {});
       }
 
+      const summaryParts: string[] = [];
+      if (mergedCandidates.length > 0) {
+        summaryParts.push(
+          `Approved & merged ${mergedCandidates.length} athlete(s) from "${upload.club}" into central server database.`
+        );
+      }
+      if (skippedDuplicates.length > 0) {
+        summaryParts.push(
+          `${skippedDuplicates.length} duplicate candidate(s) (${skippedDuplicates.map((d) => d.name).join(', ')}) excluded and kept in Pending.`
+        );
+      }
+
       return {
         success: true,
-        message: `Successfully reviewed and merged ${updatedCandidates.length} candidate(s) from "${upload.club}" into official cloud database!`,
+        message:
+          summaryParts.join(' ') ||
+          `Batch from "${upload.club}" reviewed (${updatedCandidates.length} candidate(s)).`,
         upload: mergedUpload,
+        mergedCandidates,
+        skippedDuplicates,
       };
     } catch (err) {
       checkAndHandleQuotaError(err);
@@ -813,27 +875,47 @@ export const firestoreSync = {
       const cand = upload.candidates.find((c) => c.id === candId);
       if (!cand) throw new Error('Candidate not found in upload batch');
 
+      if (cand.status === 'rejected') {
+        throw new Error(`Candidate "${cand.name}" is already rejected.`);
+      }
+
       const candSnap = await getDocs(collection(db, CANDIDATES_COL));
       const serverCandidates: Candidate[] = [];
       candSnap.forEach((d) => serverCandidates.push(d.data() as Candidate));
 
-      let nextChest = 101;
-      if (serverCandidates.length > 0) {
-        const maxChest = Math.max(...serverCandidates.map((c) => Number(c.chestNo) || 0));
-        nextChest = maxChest >= 101 ? maxChest + 1 : 101;
-      }
-
-      const existingCand = serverCandidates.find(
-        (c) => c.id === cand.id || (c.name && cand.name && (c.name || '').trim().toUpperCase() === (cand.name || '').trim().toUpperCase() && (c.club || '').trim().toUpperCase() === (upload.club || '').trim().toUpperCase())
+      const candNameUpper = (cand.name || '').trim().toUpperCase();
+      const duplicateMatch = serverCandidates.find(
+        (sc) =>
+          sc &&
+          !sc.isCancelled &&
+          sc.status !== 'cancelled' &&
+          (sc.id === cand.id || (candNameUpper && (sc.name || '').trim().toUpperCase() === candNameUpper))
       );
 
-      const officialChest = existingCand && Number(existingCand.chestNo) >= 101 ? Number(existingCand.chestNo) : nextChest;
+      if (duplicateMatch) {
+        const dupErr: any = new Error(
+          `Duplicate candidate "${cand.name}" already exists in server database (Chest #${duplicateMatch.chestNo || 'Assigned'}) and was kept in the pending list.`
+        );
+        dupErr.isDuplicate = true;
+        throw dupErr;
+      }
+
+      const sDoc = await getDoc(doc(db, SETTINGS_COL, SETTINGS_DOC_ID));
+      const startChest = (sDoc.exists() && sDoc.data()?.autoChestStart) ? Number(sDoc.data().autoChestStart) : 101;
+
+      let nextChest = startChest;
+      if (serverCandidates.length > 0) {
+        const maxChest = Math.max(...serverCandidates.map((c) => Number(c.chestNo) || 0));
+        nextChest = maxChest >= startChest ? maxChest + 1 : startChest;
+      }
+
+      const officialChest = nextChest;
       const now = new Date().toISOString();
+      const resolvedClub = (cand.club || upload.club || 'SELF').trim().toUpperCase() || 'SELF';
 
       const mergedCand: Candidate = {
         ...cand,
-        id: existingCand ? existingCand.id : cand.id,
-        club: cand.club || upload.club,
+        club: resolvedClub,
         chestNo: officialChest,
         localRecordNo: cand.localRecordNo || cand.chestNo || 1,
         merged: true,
@@ -848,33 +930,33 @@ export const firestoreSync = {
 
       // Update inside upload batch
       const updatedCandidates = upload.candidates.map((c) => (c.id === candId ? mergedCand : c));
-      const allProcessed = updatedCandidates.every((c) => c.merged || c.status === 'rejected');
+      const hasPending = updatedCandidates.some((c) => !c.merged && c.status !== 'rejected');
+      const hasMerged = updatedCandidates.some((c) => Boolean(c.merged) || c.status === 'merged');
 
       const updatedUpload: ClientUpload = {
         ...upload,
         candidates: updatedCandidates,
-        status: allProcessed ? (updatedCandidates.some((c) => c.merged) ? 'merged' : 'rejected') : 'pending',
+        status: hasPending ? 'pending' : hasMerged ? 'merged' : 'pending',
         reviewedAt: now,
-        mergedAt: allProcessed ? now : upload.mergedAt,
+        mergedAt: !hasPending && hasMerged ? now : upload.mergedAt,
       };
 
       await setDoc(uploadRef, sanitizeForFirestore(updatedUpload));
 
       // Register approved club into club master table only after successful approval
-      const approvedClubName = String(mergedCand.club || upload.club || '').trim().toUpperCase();
-      if (approvedClubName && !['SELF', 'INDEPENDENT', 'INDEPENDENT / UNATTACHED'].includes(approvedClubName)) {
+      if (resolvedClub && !['SELF', 'INDEPENDENT', 'INDEPENDENT / UNATTACHED'].includes(resolvedClub)) {
         const mob = (upload.clubMobile || '').trim();
         await this.saveClub({
-          id: makeCanonicalClubDocId(approvedClubName),
-          Reg_Club: approvedClubName,
-          name: approvedClubName,
+          id: makeCanonicalClubDocId(resolvedClub),
+          Reg_Club: resolvedClub,
+          name: resolvedClub,
           ...(mob ? { Mob: mob, mobile: mob } : {}),
         } as Club, { preserveExistingMobileIfEmpty: true }).catch(() => {});
       }
 
       return {
         success: true,
-        message: `Candidate "${mergedCand.name}" officially merged with Chest #${officialChest}!`,
+        message: `Candidate "${mergedCand.name}" approved and merged with Chest #${officialChest}!`,
         candidate: mergedCand,
       };
     } catch (err) {
@@ -895,6 +977,7 @@ export const firestoreSync = {
         if (c.id === candId) {
           return {
             ...c,
+            merged: false,
             status: 'rejected' as const,
             rejectionReason: reason || 'Rejected by server admin',
           };
@@ -902,11 +985,12 @@ export const firestoreSync = {
         return c;
       });
 
-      const allProcessed = updatedCandidates.every((c) => c.merged || c.status === 'rejected');
+      const hasPending = updatedCandidates.some((c) => !c.merged && c.status !== 'rejected');
+      const hasMerged = updatedCandidates.some((c) => Boolean(c.merged) || c.status === 'merged');
       const updatedUpload: ClientUpload = {
         ...upload,
         candidates: updatedCandidates,
-        status: allProcessed ? (updatedCandidates.some((c) => c.merged) ? 'merged' : 'rejected') : 'pending',
+        status: hasPending ? 'pending' : hasMerged ? 'merged' : 'rejected',
         reviewedAt: new Date().toISOString(),
       };
 
@@ -963,9 +1047,21 @@ export const firestoreSync = {
       }
 
       const upload = snap.data() as ClientUpload;
+      const updatedCandidates = (upload.candidates || []).map((c) =>
+        c.merged || c.status === 'merged'
+          ? c
+          : {
+              ...c,
+              merged: false,
+              status: 'rejected' as const,
+              rejectionReason: reason || 'Rejected by server admin',
+            }
+      );
+
       const rejected: ClientUpload = {
         ...upload,
         id: uploadRef.id,
+        candidates: updatedCandidates,
         status: 'rejected',
         reviewedAt: new Date().toISOString(),
         notes: reason ? `${upload.notes ? upload.notes + ' | ' : ''}Rejected: ${reason}` : upload.notes,

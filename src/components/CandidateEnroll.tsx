@@ -472,8 +472,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   const getClubMobileValidationError = (mobile: string): string | null => {
     const trimmed = mobile.trim();
     if (!trimmed) return null;
-    if (/^[1-5]/.test(trimmed)) {
-      return 'Mobile number cannot start with 1, 2, 3, 4, or 5.';
+    if (/^[0-5]/.test(trimmed)) {
+      return 'Mobile number cannot start with 0, 1, 2, 3, 4, or 5.';
     }
     if (trimmed.length !== 10) {
       return 'Mobile number must be exactly 10 digits.';
@@ -481,14 +481,14 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     return null;
   };
 
-  // Client's Club Mobile: persisted in localStorage, strictly allows 10 digits not starting with 1-5
+  // Client's Club Mobile: persisted in localStorage, strictly allows 10 digits starting with 6-9 (restricts 0-5)
   const [clientClubMobile, setClientClubMobile] = useState<string>(() => {
     try {
       const saved =
         localStorage.getItem('esports_client_club_mobile') ||
         sessionStorage.getItem('esports_client_club_mobile') ||
         '';
-      const cleaned = saved.replace(/\D/g, '').replace(/^[1-5]+/, '').slice(0, 10);
+      const cleaned = saved.replace(/\D/g, '').replace(/^[0-5]+/, '').slice(0, 10);
       if (cleaned) {
         localStorage.setItem('esports_client_club_mobile', cleaned);
         sessionStorage.setItem('esports_client_club_mobile', cleaned);
@@ -502,13 +502,16 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     }
   });
 
+  const clientClubMobileRef = useRef<string>(clientClubMobile);
+  clientClubMobileRef.current = clientClubMobile;
+
   const [clientClubMobileError, setClientClubMobileError] = useState<string | null>(() => {
     try {
       const saved =
         localStorage.getItem('esports_client_club_mobile') ||
         sessionStorage.getItem('esports_client_club_mobile') ||
         '';
-      const cleaned = saved.replace(/\D/g, '').replace(/^[1-5]+/, '').slice(0, 10);
+      const cleaned = saved.replace(/\D/g, '').replace(/^[0-5]+/, '').slice(0, 10);
       if (cleaned && cleaned.length !== 10) {
         return 'Mobile number must be exactly 10 digits.';
       }
@@ -534,7 +537,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
         ''
       ).replace(/\D/g, '');
       const hasInvalidSavedMobile =
-        savedMobile.length > 0 && (savedMobile.length !== 10 || /^[1-5]/.test(savedMobile));
+        savedMobile.length > 0 && (savedMobile.length !== 10 || /^[0-5]/.test(savedMobile));
 
       if (hasInvalidSavedMobile) {
         return { club: true, enroll: false };
@@ -587,9 +590,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     };
   }, []);
 
-  const validateClientClubMobileForLeave = (): boolean => {
+  const validateClientClubMobileForLeave = (mobileOverride?: string): boolean => {
     if (mode !== 'client' || isClientEchoOff) return true;
-    const err = getClubMobileValidationError(clientClubMobile);
+    const mobileToCheck = typeof mobileOverride === 'string' ? mobileOverride : clientClubMobileRef.current;
+    const err = getClubMobileValidationError(mobileToCheck);
     if (err) {
       setClientClubMobileError(err);
       setIsClubSectionExpanded(true);
@@ -604,12 +608,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     return true;
   };
 
-  const collapseClubAndExpandEnroll = () => {
+  const collapseClubAndExpandEnroll = (mobileOverride?: string) => {
     if (autoCollapseClubTimerRef.current !== null) {
       window.clearTimeout(autoCollapseClubTimerRef.current);
       autoCollapseClubTimerRef.current = null;
     }
-    if (!validateClientClubMobileForLeave()) {
+    if (!validateClientClubMobileForLeave(mobileOverride)) {
       return;
     }
     setClientClubMobileError(null);
@@ -626,16 +630,17 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       window.clearTimeout(autoCollapseClubTimerRef.current);
       autoCollapseClubTimerRef.current = null;
     }
-    // Strictly allow only numbers, restrict leading 1-5, and maximum 10 digits
+    // Strictly allow only numbers, restrict leading 0-5 (only 6-9 allowed to start), and maximum 10 digits
     const digitsOnly = val.replace(/\D/g, '').slice(0, 10);
-    const hadInvalidLeadingDigit = /^[1-5]/.test(digitsOnly);
+    const hadInvalidLeadingDigit = /^[0-5]/.test(digitsOnly);
     const cleaned = hadInvalidLeadingDigit
-      ? digitsOnly.replace(/^[1-5]+/, '').slice(0, 10)
+      ? digitsOnly.replace(/^[0-5]+/, '').slice(0, 10)
       : digitsOnly;
 
+    clientClubMobileRef.current = cleaned;
     setClientClubMobile(cleaned);
     if (hadInvalidLeadingDigit) {
-      setClientClubMobileError('Mobile number cannot start with 1, 2, 3, 4, or 5.');
+      setClientClubMobileError('Mobile number cannot start with 0, 1, 2, 3, 4, or 5.');
     } else if (cleaned.length > 0 && cleaned.length !== 10) {
       setClientClubMobileError('Mobile number must be exactly 10 digits.');
     } else {
@@ -656,12 +661,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     if (
       mode === 'client' &&
       cleaned.length === 10 &&
-      !/^[1-5]/.test(cleaned) &&
+      !/^[0-5]/.test(cleaned) &&
       clientClubName.trim().length > 0 &&
       isClubSectionExpanded
     ) {
       autoCollapseClubTimerRef.current = window.setTimeout(() => {
-        collapseClubAndExpandEnroll();
+        collapseClubAndExpandEnroll(cleaned);
       }, 180);
     }
   };
@@ -1564,7 +1569,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                               if (
                                 clientClubName.trim().length > 0 &&
                                 clientClubMobile.trim().length === 10 &&
-                                !/^[1-5]/.test(clientClubMobile.trim())
+                                !/^[0-5]/.test(clientClubMobile.trim())
                               ) {
                                 collapseClubAndExpandEnroll();
                               } else {
@@ -1599,7 +1604,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                           id="client-club-mobile-input"
                           type="tel"
                           inputMode="numeric"
-                          pattern="[06-9][0-9]{9}"
+                          pattern="[6-9][0-9]{9}"
                           disabled={isClientEchoOff}
                           value={clientClubMobile}
                           onChange={(e) => handleClientClubMobileChange(e.target.value)}
@@ -1609,7 +1614,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                               if (!validateClientClubMobileForLeave()) {
                                 return;
                               }
-                              if (clientClubName.trim().length > 0 && clientClubMobile.trim().length === 10) {
+                              if (clientClubMobileRef.current.trim().length === 10 || clientClubMobileRef.current.trim().length === 0) {
                                 collapseClubAndExpandEnroll();
                               }
                             }
@@ -1626,7 +1631,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                         <button
                           type="button"
                           id="btn-minimize-client-club"
-                          onClick={collapseClubAndExpandEnroll}
+                          onClick={() => collapseClubAndExpandEnroll()}
                           aria-label="Minimize club details"
                           title="Minimize"
                           className="w-7 h-7 flex items-center justify-center rounded-lg bg-[#002c61] hover:bg-[#003a7d] text-amber-400 border border-[#194a8a] active:scale-95 transition-all cursor-pointer shrink-0"
@@ -1971,11 +1976,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   </div>
                 )}
 
-                {/* DESKTOP & TAB PLACEMENT: Summary Strip, 3 Action Buttons, and Bottom-aligned Last 2 Entries */}
+                {/* DESKTOP & TAB PLACEMENT (Server mode only; client mode places action buttons outside collapsible area) */}
+                {mode !== 'client' && (
                 <div className="hidden md:flex flex-col flex-1 justify-between pt-1">
                   <div className="space-y-2.5">
-                    {/* Summary Strip & Reset Button (Server mode only; client mode places Reset beside Fee and omits status strip) */}
-                    {mode !== 'client' ? (
+                    {/* Summary Strip & Reset Button */}
                     <div className="relative">
                     <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#001736] border border-[#123c73] shadow-inner min-h-[42px]">
                       <button
@@ -2018,56 +2023,14 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       </div>
                     )}
                   </div>
-                    ) : (
-                      feedbackMsg && (
-                        <div
-                          role="alert"
-                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition-all duration-300 animate-in fade-in zoom-in-95 ${
-                            feedbackMsg.type === 'success'
-                              ? 'bg-[#064e3b] border-2 border-emerald-400 text-emerald-50 shadow-emerald-950/90'
-                              : 'bg-[#881337] border-2 border-rose-400 text-rose-50 shadow-rose-950/90'
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                            {feedbackMsg.type === 'success' ? (
-                              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-                            ) : (
-                              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
-                            )}
-                            <span className="truncate text-xs font-black tracking-wide">{feedbackMsg.text}</span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => setFeedbackMsg(null)}
-                            className="p-1 hover:bg-white/20 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
-                            title="Dismiss"
-                          >
-                            <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                          </button>
-                        </div>
-                      )
-                    )}
-
-                  {/* Client Responses Paused Notice */}
-                  {mode === 'client' && (settings?.clientResponseEnabled === false) && (
-                    <div className="mb-2 p-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                      <span>Client responses are currently paused by the server administrator.</span>
-                    </div>
-                  )}
 
                   {/* 3 Action Buttons */}
                   <div className="grid grid-cols-12 gap-2">
                     <button
                       type="button"
                       id="btn-view-edit-list"
-                      disabled={mode === 'client' && (settings?.clientResponseEnabled === false)}
                       onClick={() => onNavigateToCandidates()}
-                      className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 text-white font-black text-xs flex items-center justify-center gap-1 shadow-lg transition-all truncate ${
-                        mode === 'client' && (settings?.clientResponseEnabled === false)
-                          ? 'opacity-40 cursor-not-allowed bg-slate-800'
-                          : 'bg-[#881337] hover:bg-[#9f1239] cursor-pointer'
-                      }`}
+                      className="col-span-4 py-2.5 px-2 rounded-xl active:scale-98 text-white font-black text-xs flex items-center justify-center gap-1 shadow-lg transition-all truncate bg-[#881337] hover:bg-[#9f1239] cursor-pointer"
                     >
                       <span className="flex items-center justify-center gap-0.5 truncate">
                         <span>Edit/</span>
@@ -2079,12 +2042,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                     <button
                       type="submit"
                       id="btn-submit-enroll"
-                      disabled={(mode === 'client' && (settings?.clientResponseEnabled === false)) || isSubmitting || selectedEvents.length === 0 || !name.trim()}
-                      className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs flex items-center justify-center gap-1 shadow-lg shadow-amber-500/10 transition-all truncate ${
-                        mode === 'client' && (settings?.clientResponseEnabled === false)
-                          ? 'opacity-40 cursor-not-allowed bg-slate-700 text-slate-400'
-                          : 'bg-[#facc15] hover:bg-[#eab308] cursor-pointer'
-                      }`}
+                      disabled={isSubmitting || selectedEvents.length === 0 || !name.trim()}
+                      className="col-span-4 py-2.5 px-2 rounded-xl active:scale-98 disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs flex items-center justify-center gap-1 shadow-lg shadow-amber-500/10 transition-all truncate bg-[#facc15] hover:bg-[#eab308] cursor-pointer"
                     >
                       <UserPlus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
                       <span className="truncate">{candidateToEdit ? 'Update' : '+ Enroll'}</span>
@@ -2094,12 +2053,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       type="button"
                       id="btn-send-sync"
                       onClick={onSyncTrigger}
-                      disabled={(mode === 'client' && (settings?.clientResponseEnabled === false)) || isSyncing}
-                      className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 disabled:opacity-40 disabled:pointer-events-none text-white font-black text-xs flex items-center justify-center gap-1 shadow-lg transition-all truncate ${
-                        mode === 'client' && (settings?.clientResponseEnabled === false)
-                          ? 'opacity-40 cursor-not-allowed bg-slate-800 text-slate-500'
-                          : 'bg-[#15803d] hover:bg-[#16a34a] cursor-pointer'
-                      }`}
+                      disabled={isSyncing}
+                      className="col-span-4 py-2.5 px-2 rounded-xl active:scale-98 disabled:opacity-40 disabled:pointer-events-none text-white font-black text-xs flex items-center justify-center gap-1 shadow-lg transition-all truncate bg-[#15803d] hover:bg-[#16a34a] cursor-pointer"
                     >
                       <Send className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-pulse' : ''}`} />
                       <span className="truncate">
@@ -2110,12 +2065,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                 </div>
 
                 {/* Serverside & Desktop/Tab: Last 2 Entries positioned flush with bottom line of fee structure combobox */}
-                {mode === 'server' && (
-                  <div className="mt-auto mb-1 relative -top-1.5">
-                    <LastTwoEntriesDisplay candidates={candidates} events={events} onEditCandidate={onEditCandidate} />
-                  </div>
-                )}
+                <div className="mt-auto mb-1 relative -top-1.5">
+                  <LastTwoEntriesDisplay candidates={candidates} events={events} onEditCandidate={onEditCandidate} />
+                </div>
               </div>
+                )}
 
               </div>
 
@@ -2339,10 +2293,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   </button>
                 </div>
 
-                {/* MOBILE PLACEMENT: Summary & 3 Action Buttons below Group 2 on small screens */}
+                {/* MOBILE PLACEMENT (Server mode only; client mode places action buttons outside collapsible area) */}
+                {mode !== 'client' && (
                 <div className="block md:hidden pt-2 space-y-2.5">
-                  {/* Summary Strip (Server mode only; client mode omits status label from bottom) */}
-                  {mode !== 'client' ? (
+                  {/* Summary Strip */}
                   <div className="relative">
                     <div className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#001736] border border-[#123c73] shadow-inner min-h-[42px]">
                       <button
@@ -2385,42 +2339,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       </div>
                     )}
                   </div>
-                  ) : (
-                    feedbackMsg && (
-                      <div
-                        role="alert"
-                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition-all duration-300 animate-in fade-in zoom-in-95 ${
-                          feedbackMsg.type === 'success'
-                            ? 'bg-[#064e3b] border-2 border-emerald-400 text-emerald-50 shadow-emerald-950/90'
-                            : 'bg-[#881337] border-2 border-rose-400 text-rose-50 shadow-rose-950/90'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                          {feedbackMsg.type === 'success' ? (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-                          ) : (
-                            <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
-                          )}
-                          <span className="truncate text-xs font-black tracking-wide">{feedbackMsg.text}</span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setFeedbackMsg(null)}
-                          className="p-1 hover:bg-white/20 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
-                          title="Dismiss"
-                        >
-                          <X className="w-3.5 h-3.5 stroke-[2.5]" />
-                        </button>
-                      </div>
-                    )
-                  )}
 
                   {/* 3 Action Buttons on mobile & tablet */}
                   <div className="grid grid-cols-12 gap-2">
                     <button
                       type="button"
                       id="btn-view-edit-list-mobile"
-                      disabled={mode === 'client' && (settings?.clientResponseEnabled === false)}
                       onClick={() => onNavigateToCandidates()}
                       className="col-span-4 py-2.5 px-2 rounded-xl bg-[#881337] hover:bg-[#9f1239] active:scale-98 text-white font-black text-xs flex items-center justify-center gap-1 shadow-lg transition-all cursor-pointer truncate"
                     >
@@ -2456,12 +2380,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   </div>
 
                   {/* Serverside & Tablet portrait (sm to md screens): Last 2 entries below 3 buttons */}
-                  {mode === 'server' && (
-                    <div className="hidden sm:block md:hidden">
-                      <LastTwoEntriesDisplay candidates={candidates} events={events} onEditCandidate={onEditCandidate} />
-                    </div>
-                  )}
+                  <div className="hidden sm:block md:hidden">
+                    <LastTwoEntriesDisplay candidates={candidates} events={events} onEditCandidate={onEditCandidate} />
+                  </div>
                 </div>
+                )}
 
               </div>
 
@@ -2474,6 +2397,103 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
         </div>
         )}
       </div>
+
+      {/* CLIENT ECHO ON: Persistent Edit/View, Enroll & Send buttons kept outside the collapsible "Candidate Enrollment" area */}
+      {mode === 'client' && !isClientEchoOff && (
+        <div
+          id="client-enroll-outside-actions"
+          className="!mt-1 space-y-1.5"
+        >
+          {feedbackMsg && (
+            <div
+              role="alert"
+              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-bold shadow-xl transition-all duration-300 animate-in fade-in zoom-in-95 ${
+                feedbackMsg.type === 'success'
+                  ? 'bg-[#064e3b] border-2 border-emerald-400 text-emerald-50 shadow-emerald-950/90'
+                  : 'bg-[#881337] border-2 border-rose-400 text-rose-50 shadow-rose-950/90'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                {feedbackMsg.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                )}
+                <span className="truncate text-xs font-black tracking-wide">{feedbackMsg.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeedbackMsg(null)}
+                className="p-1 hover:bg-white/20 rounded-lg text-white/80 hover:text-white transition-colors cursor-pointer shrink-0"
+                title="Dismiss"
+              >
+                <X className="w-3.5 h-3.5 stroke-[2.5]" />
+              </button>
+            </div>
+          )}
+
+          {(settings?.clientResponseEnabled === false) && (
+            <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>Client responses are currently paused by the server administrator.</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-12 gap-2">
+            <button
+              type="button"
+              id="btn-view-edit-list"
+              disabled={settings?.clientResponseEnabled === false}
+              onClick={() => onNavigateToCandidates()}
+              className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 active:translate-y-[1px] text-white font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
+                settings?.clientResponseEnabled === false
+                  ? 'opacity-40 cursor-not-allowed bg-slate-800'
+                  : 'bg-[#881337] hover:bg-[#9f1239] hover:shadow-[0_5px_11px_rgba(15,23,42,0.34)] cursor-pointer'
+              }`}
+            >
+              <span className="flex items-center justify-center gap-0.5 truncate">
+                <span>Edit/</span>
+                <Eye className="w-3.5 h-3.5 shrink-0 inline text-slate-100" />
+                <span>({stats.count})</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-submit-enroll"
+              onClick={(e) => handleSubmit(e)}
+              disabled={(settings?.clientResponseEnabled === false) || isSubmitting || selectedEvents.length === 0 || !name.trim()}
+              className={`col-span-4 py-2.5 px-2 rounded-xl border border-black active:scale-98 active:translate-y-[1px] disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
+                settings?.clientResponseEnabled === false
+                  ? 'opacity-40 cursor-not-allowed bg-slate-700 text-slate-400'
+                  : !isSubmitting && selectedEvents.length > 0 && name.trim()
+                  ? 'bg-[#facc15] hover:bg-[#eab308] animate-enroll-blink cursor-pointer'
+                  : 'bg-[#facc15]'
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+              <span className="truncate">{candidateToEdit ? 'Update' : '+ Enroll'}</span>
+            </button>
+
+            <button
+              type="button"
+              id="btn-send-sync"
+              onClick={onSyncTrigger}
+              disabled={(settings?.clientResponseEnabled === false) || isSyncing}
+              className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 active:translate-y-[1px] disabled:opacity-40 disabled:pointer-events-none text-white font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
+                settings?.clientResponseEnabled === false
+                  ? 'opacity-40 cursor-not-allowed bg-slate-800 text-slate-500'
+                  : 'bg-[#15803d] hover:bg-[#16a34a] hover:shadow-[0_5px_11px_rgba(15,23,42,0.34)] cursor-pointer'
+              }`}
+            >
+              <Send className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-pulse' : ''}`} />
+              <span className="truncate">
+                {isSyncing ? `Sending...` : `Send (${unsyncedCount})`}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* CLIENT ECHO OFF: Paused Message + Live Meet Update Cards */}
       {isClientEchoOff && (

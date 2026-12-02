@@ -230,9 +230,17 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </div>
             <div className="shrink-0 flex flex-col justify-center">
-              <span className="text-lg sm:text-2xl font-black tracking-tight font-serif leading-none">
-                <span style={{ color: '#ff0000' }} className="text-[#ff0000]">e</span><span className="text-blue-600">Sports</span>
-              </span>
+              <div className="flex items-baseline gap-1 sm:gap-1.5 leading-none">
+                <span className="text-lg sm:text-2xl font-black tracking-tight font-serif leading-none">
+                  <span style={{ color: '#ff0000' }} className="text-[#ff0000]">e</span><span className="text-blue-600">Sports</span>
+                </span>
+                <span
+                  id="app-version-label"
+                  className="text-[10px] sm:text-xs font-normal font-sans text-black tracking-normal leading-none whitespace-nowrap"
+                >
+                  V1.0<sup className="text-[0.68em] font-normal leading-none">27</sup>
+                </span>
+              </div>
               <span className="text-[9px] sm:text-[11px] font-semibold tracking-wide text-blue-700 leading-tight mt-0.5 whitespace-nowrap">
                 Sports Management System
               </span>

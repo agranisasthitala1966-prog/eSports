@@ -2414,43 +2414,54 @@ app.post('/api/uploads/:id/merge', (req: Request, res: Response) => {
   const upload = db.clientUploads[uploadIdx];
   const now = new Date().toISOString();
   const mergedList: any[] = [];
+  const skippedDuplicates: any[] = [];
+
+  const activeServerNames = new Set<string>();
+  const activeServerIds = new Set<string>();
+  (db.candidates || []).forEach((c: any) => {
+    if (!c || c.isCancelled || c.status === 'cancelled') return;
+    const n = (c.name || '').trim().toUpperCase();
+    if (n) activeServerNames.add(n);
+    if (c.id) activeServerIds.add(c.id);
+  });
 
   // Determine current highest chest number across all candidates on the server
+  const startChest = Number(db.settings?.autoChestStart) || 101;
   let highestChestNo = db.candidates.reduce((max, c) => {
     const num = parseInt(String(c.chestNo), 10) || 0;
     return num > max ? num : max;
-  }, 100);
+  }, startChest - 1);
 
-  upload.candidates.forEach((cand: any) => {
-    if (cand.status === 'rejected') return;
+  (upload.candidates || []).forEach((cand: any) => {
+    if (cand.status === 'rejected' || cand.merged || cand.status === 'merged') return;
 
-    // Check if candidate already exists by ID or by matching name and club
-    const existingIdx = db.candidates.findIndex(
-      (c) => c.id === cand.id ||
-             (c.name && cand.name && c.name.trim().toUpperCase() === cand.name.trim().toUpperCase() &&
-              c.club && (cand.club || upload.club) && c.club.trim().toUpperCase() === (cand.club || upload.club).trim().toUpperCase())
-    );
-    
-    let assignedChestNo: number;
-    if (existingIdx >= 0 && db.candidates[existingIdx].chestNo && Number(db.candidates[existingIdx].chestNo) >= 101) {
-      assignedChestNo = Number(db.candidates[existingIdx].chestNo);
-    } else {
-      // Allocate strictly AFTER the highest chest number for new candidates
-      highestChestNo += 1;
-      assignedChestNo = highestChestNo;
+    const candNameUpper = (cand.name || '').trim().toUpperCase();
+    const isDuplicate =
+      (candNameUpper && activeServerNames.has(candNameUpper)) ||
+      (cand.id && activeServerIds.has(cand.id));
+
+    if (isDuplicate) {
+      // Exclude duplicate candidate and keep it in pending list
+      cand.merged = false;
+      cand.status = 'pending';
+      cand.chestNo = null;
+      skippedDuplicates.push(cand);
+      return;
     }
+
+    highestChestNo += 1;
+    const assignedChestNo = highestChestNo;
+    const resolvedClub = (cand.club || upload.club || 'SELF').trim().toUpperCase() || 'SELF';
 
     const officialCandidate = toServerCandidateRecord(
-      { ...cand, club: cand.club || upload.club },
-      assignedChestNo,
-      existingIdx >= 0 ? db.candidates[existingIdx] : undefined
+      { ...cand, club: resolvedClub },
+      assignedChestNo
     );
 
-    if (existingIdx >= 0) {
-      db.candidates[existingIdx] = officialCandidate;
-    } else {
-      db.candidates.push(officialCandidate);
-    }
+    db.candidates.push(officialCandidate);
+    if (candNameUpper) activeServerNames.add(candNameUpper);
+    if (officialCandidate.id) activeServerIds.add(officialCandidate.id);
+
     cand.merged = true;
     cand.status = 'merged';
     cand.chestNo = assignedChestNo;
@@ -2459,9 +2470,20 @@ app.post('/api/uploads/:id/merge', (req: Request, res: Response) => {
     mergedList.push(officialCandidate);
   });
 
-  // Update upload batch status
-  upload.status = mergedList.length > 0 ? 'merged' : 'rejected';
-  upload.mergedAt = now;
+  const hasPending = (upload.candidates || []).some((c: any) => !c.merged && c.status !== 'rejected');
+  const hasMerged = (upload.candidates || []).some((c: any) => Boolean(c.merged) || c.status === 'merged');
+
+  // Never set status to 'rejected' during approval; pending duplicates keep batch 'pending'
+  upload.status = hasPending
+    ? 'pending'
+    : hasMerged
+    ? 'merged'
+    : upload.status === 'rejected'
+    ? 'rejected'
+    : 'pending';
+  if (mergedList.length > 0) {
+    upload.mergedAt = now;
+  }
   upload.reviewedAt = now;
   db.clientUploads[uploadIdx] = upload;
 
@@ -2471,10 +2493,23 @@ app.post('/api/uploads/:id/merge', (req: Request, res: Response) => {
   }
   saveDB();
 
+  const summaryParts: string[] = [];
+  if (mergedList.length > 0) {
+    summaryParts.push(
+      `Approved & merged ${mergedList.length} athlete(s) from "${upload.club}" into central server database.`
+    );
+  }
+  if (skippedDuplicates.length > 0) {
+    summaryParts.push(
+      `${skippedDuplicates.length} duplicate candidate(s) (${skippedDuplicates.map((d) => d.name).join(', ')}) excluded and kept in Pending.`
+    );
+  }
+
   res.json({
     success: true,
-    message: `Successfully reviewed and merged ${mergedList.length} candidate(s) from "${upload.club}" into official server database!`,
+    message: summaryParts.join(' ') || `Batch from "${upload.club}" reviewed.`,
     mergedCandidates: mergedList,
+    skippedDuplicates,
     totalServerCandidates: db.candidates.length,
     upload,
   });
@@ -2488,6 +2523,16 @@ app.post('/api/uploads/:id/reject', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Upload batch not found' });
   }
 
+  upload.candidates = (upload.candidates || []).map((c: any) =>
+    c.merged || c.status === 'merged'
+      ? c
+      : {
+          ...c,
+          merged: false,
+          status: 'rejected',
+          rejectionReason: req.body?.reason || 'Rejected by server admin',
+        }
+  );
   upload.status = 'rejected';
   upload.reviewedAt = new Date().toISOString();
   if (req.body?.reason) {
@@ -2552,39 +2597,46 @@ app.post('/api/uploads/:id/merge-single/:candId', (req: Request, res: Response) 
     return res.status(404).json({ error: 'Candidate not found in upload batch' });
   }
 
+  if (cand.status === 'rejected') {
+    return res.status(400).json({ error: `Candidate "${cand.name}" is already rejected.` });
+  }
+
+  const candNameUpper = (cand.name || '').trim().toUpperCase();
+  const duplicateMatch = (db.candidates || []).find(
+    (c: any) =>
+      c &&
+      !c.isCancelled &&
+      c.status !== 'cancelled' &&
+      (c.id === cand.id || (candNameUpper && (c.name || '').trim().toUpperCase() === candNameUpper))
+  );
+
+  if (duplicateMatch) {
+    return res.status(409).json({
+      error: `Duplicate candidate "${cand.name}" already exists in server database (Chest #${duplicateMatch.chestNo || 'Assigned'}) and was kept in the pending list.`,
+      isDuplicate: true,
+      candidate: cand,
+      upload,
+    });
+  }
+
   // Determine current highest chest number across all candidates on the server
+  const startChest = Number(db.settings?.autoChestStart) || 101;
   let highestChestNo = db.candidates.reduce((max, c) => {
     const num = parseInt(String(c.chestNo), 10) || 0;
     return num > max ? num : max;
-  }, 100);
+  }, startChest - 1);
 
-  const existingIdx = db.candidates.findIndex(
-    (c) => c.id === cand.id ||
-           (c.name && cand.name && c.name.trim().toUpperCase() === cand.name.trim().toUpperCase() &&
-            c.club && (cand.club || upload.club) && c.club.trim().toUpperCase() === (cand.club || upload.club).trim().toUpperCase())
-  );
-
-  let assignedChestNo: number;
-  if (existingIdx >= 0 && db.candidates[existingIdx].chestNo && Number(db.candidates[existingIdx].chestNo) >= 101) {
-    assignedChestNo = Number(db.candidates[existingIdx].chestNo);
-  } else {
-    // Allocate strictly AFTER the highest chest number for new candidate
-    highestChestNo += 1;
-    assignedChestNo = highestChestNo;
-  }
+  highestChestNo += 1;
+  const assignedChestNo = highestChestNo;
 
   const now = new Date().toISOString();
+  const resolvedClub = (cand.club || upload.club || 'SELF').trim().toUpperCase() || 'SELF';
   const officialCandidate = toServerCandidateRecord(
-    { ...cand, club: cand.club || upload.club },
-    assignedChestNo,
-    existingIdx >= 0 ? db.candidates[existingIdx] : undefined
+    { ...cand, club: resolvedClub },
+    assignedChestNo
   );
 
-  if (existingIdx >= 0) {
-    db.candidates[existingIdx] = officialCandidate;
-  } else {
-    db.candidates.push(officialCandidate);
-  }
+  db.candidates.push(officialCandidate);
 
   cand.merged = true;
   cand.status = 'merged';
@@ -2592,11 +2644,11 @@ app.post('/api/uploads/:id/merge-single/:candId', (req: Request, res: Response) 
   delete cand.localRecordNo;
   delete cand.provisionalChestNo;
 
-  // Check if all candidates are merged or rejected
-  const allProcessed = upload.candidates.every((c: any) => c.merged || c.status === 'rejected');
-  if (allProcessed) {
-    const hasMerged = upload.candidates.some((c: any) => c.merged);
-    upload.status = hasMerged ? 'merged' : 'rejected';
+  const hasPending = upload.candidates.some((c: any) => !c.merged && c.status !== 'rejected');
+  const hasMerged = upload.candidates.some((c: any) => Boolean(c.merged) || c.status === 'merged');
+  upload.status = hasPending ? 'pending' : hasMerged ? 'merged' : 'pending';
+  upload.reviewedAt = now;
+  if (!hasPending && hasMerged) {
     upload.mergedAt = now;
   }
 
@@ -2634,13 +2686,10 @@ app.post('/api/uploads/:id/reject-single/:candId', (req: Request, res: Response)
     cand.rejectionReason = req.body.reason;
   }
 
-  // Check if all processed
-  const allProcessed = upload.candidates.every((c: any) => c.merged || c.status === 'rejected');
-  if (allProcessed) {
-    const hasMerged = upload.candidates.some((c: any) => c.merged);
-    upload.status = hasMerged ? 'merged' : 'rejected';
-    upload.reviewedAt = new Date().toISOString();
-  }
+  const hasPending = upload.candidates.some((c: any) => !c.merged && c.status !== 'rejected');
+  const hasMerged = upload.candidates.some((c: any) => Boolean(c.merged) || c.status === 'merged');
+  upload.status = hasPending ? 'pending' : hasMerged ? 'merged' : 'rejected';
+  upload.reviewedAt = new Date().toISOString();
 
   saveDB();
 

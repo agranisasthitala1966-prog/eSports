@@ -69,6 +69,12 @@
   font-size: calc(1em - 1.5pt) !important;
 }
 
+.receipt .thermal-athlete-col-sm,
+.thermal-printable-wrapper .thermal-athlete-col-sm,
+.thermal-printable-sheet .thermal-athlete-col-sm {
+  font-size: calc(1em - 1pt) !important;
+}
+
 .receipt .thermal-record-clamp-1,
 .thermal-printable-wrapper .thermal-record-clamp-1,
 .thermal-printable-sheet .thermal-record-clamp-1 {
@@ -357,3 +363,21 @@ img[alt*="Logo" i] {
 .animate-live-icon-pulse {
   animation: live-icon-pulse-scale 1.5s ease-in-out infinite;
 }
+
+@keyframes enroll-ready-blink {
+  0%, 100% {
+    opacity: 1;
+    filter: brightness(1);
+    box-shadow: 0 3px 7px rgba(15, 23, 42, 0.28), 0 1px 2px rgba(15, 23, 42, 0.18), 0 0 0 0 rgba(250, 204, 21, 0.65);
+  }
+  50% {
+    opacity: 0.55;
+    filter: brightness(1.12);
+    box-shadow: 0 4px 11px rgba(15, 23, 42, 0.34), 0 1px 2px rgba(15, 23, 42, 0.2), 0 0 0 4px rgba(250, 204, 21, 0);
+  }
+}
+
+.animate-enroll-blink {
+  animation: enroll-ready-blink 1s ease-in-out infinite;
+}
+

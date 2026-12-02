@@ -148,9 +148,14 @@ export const ClubUploadsReview: React.FC<ClubUploadsReviewProps> = ({
   } | null>(null);
   const [editForm, setEditForm] = useState<Partial<Candidate>>({});
 
-  // Existing server candidate names set for duplicate checking
+  // Existing active server candidate names set for duplicate checking
   const existingServerNames = useMemo(() => {
-    return new Set(serverCandidates.map((c) => (c.name || '').trim().toUpperCase()));
+    return new Set(
+      serverCandidates
+        .filter((c) => !c.isCancelled && c.status !== 'cancelled')
+        .map((c) => (c.name || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
   }, [serverCandidates]);
 
   // Event map for quick lookup
@@ -252,9 +257,16 @@ export const ClubUploadsReview: React.FC<ClubUploadsReviewProps> = ({
     try {
       const res = await api.mergeUpload(upload.id);
       await onRefresh();
-      onMergeSuccess(
-        `Merged ${res.mergedCandidates.length} athlete(s) from "${upload.club}" into official server data! Official chest numbers assigned.`
-      );
+      const mergedCount = (res.mergedCandidates || []).length;
+      const skippedCount = (res.skippedDuplicates || []).length;
+      if (mergedCount === 0 && skippedCount > 0) {
+        setActionError(res.message || `Excluded ${skippedCount} duplicate candidate(s) and kept them in Pending.`);
+      } else {
+        onMergeSuccess(
+          res.message ||
+            `Merged ${mergedCount} athlete(s) from "${upload.club}" into official server data! Official chest numbers assigned.`
+        );
+      }
     } catch (err: any) {
       setActionError(`Merge failed: ${err.message || 'Error occurred'}`);
     } finally {
@@ -605,16 +617,30 @@ export const ClubUploadsReview: React.FC<ClubUploadsReviewProps> = ({
                   const candNameUpper = (cand.name || '').trim().toUpperCase();
                   const isDuplicate = existingServerNames.has(candNameUpper);
                   
-                  // Official server match for chest number lookup
-                  const officialServerCand = serverCandidates.find(
-                    (sc) => sc.id === cand.id || (sc.name && cand.name && sc.name.trim().toUpperCase() === candNameUpper && (sc.club || '').trim().toUpperCase() === (upload.club || '').trim().toUpperCase())
-                  );
-                  const hasOfficialServerChest = (officialServerCand && Number(officialServerCand.chestNo) >= 101) || (Number(cand.chestNo) >= 101);
-                  const officialAllottedChest = (officialServerCand && Number(officialServerCand.chestNo) >= 101) 
-                    ? officialServerCand.chestNo 
-                    : (Number(cand.chestNo) >= 101 ? cand.chestNo : null);
-                  const isCandApproved = Boolean(cand.merged) || Boolean(isMerged) || Boolean(hasOfficialServerChest);
                   const isCandRejected = cand.status === 'rejected' || isRejected;
+                  const isCandApproved =
+                    !isCandRejected &&
+                    (Boolean(cand.merged) || cand.status === 'merged' || Boolean(isMerged));
+
+                  // Official server match for chest number lookup (only when this row itself is approved)
+                  const officialServerCand = isCandApproved
+                    ? serverCandidates.find(
+                        (sc) =>
+                          sc.id === cand.id ||
+                          (sc.name &&
+                            cand.name &&
+                            sc.name.trim().toUpperCase() === candNameUpper &&
+                            (sc.club || '').trim().toUpperCase() === (upload.club || '').trim().toUpperCase())
+                      )
+                    : undefined;
+                  const officialAllottedChest = isCandApproved
+                    ? officialServerCand && Number(officialServerCand.chestNo) >= 101
+                      ? officialServerCand.chestNo
+                      : Number(cand.chestNo) >= 101
+                      ? cand.chestNo
+                      : null
+                    : null;
+                  const hasOfficialServerChest = Boolean(officialAllottedChest);
                   const provRecordNo = cand.localRecordNo || (!hasOfficialServerChest && Number(cand.chestNo) > 0 ? cand.chestNo : idx + 1);
 
                   return (

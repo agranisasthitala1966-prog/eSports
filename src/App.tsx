@@ -196,6 +196,10 @@ export default function App() {
   const [dismissQuotaBanner, setDismissQuotaBanner] = useState<boolean>(false);
 
   useEffect(() => {
+    document.title = mode === 'server' ? 'eSports V1.0²⁷ Server' : 'eSports V1.0²⁷ Client';
+  }, [mode]);
+
+  useEffect(() => {
     const unsub = subscribeQuotaStatus((exceeded) => {
       setIsFirestoreQuotaExceeded(exceeded);
     });
@@ -312,12 +316,7 @@ export default function App() {
         }, 0);
 
       if (effectiveMode === 'server') {
-        // Dynamic title notification for admin
-        if (currentPendingCount > 0) {
-          document.title = `(${currentPendingCount}) 🔔 Review Requests - ${srvSettings.ordinalTitle || 'eSports'}`;
-        } else {
-          document.title = `${srvSettings.ordinalTitle || '47th Annual Sports Meet 2027'} - Official Server Control`;
-        }
+        document.title = 'eSports V1.0²⁷ Server';
 
         if (prevPendingCountRef.current === -1 && currentPendingCount > 0) {
           // Immediate banner on server mount/login if requests are pending
@@ -353,7 +352,7 @@ export default function App() {
           }
         }
       } else {
-        document.title = `${srvSettings.ordinalTitle || '47th Annual Sports Meet 2027'} - Client Portal`;
+        document.title = 'eSports V1.0²⁷ Client';
       }
       prevPendingCountRef.current = currentPendingCount;
 
@@ -500,11 +499,7 @@ export default function App() {
               return sum + (unmerged > 0 ? unmerged : 1);
             }, 0);
 
-          if (currentPendingCount > 0) {
-            document.title = `(${currentPendingCount}) 🔔 Review Requests - ${settings.ordinalTitle || 'eSports'}`;
-          } else {
-            document.title = `${settings.ordinalTitle || '47th Annual Sports Meet 2027'} - Official Server Control`;
-          }
+          document.title = 'eSports V1.0²⁷ Server';
 
           if (prevPendingCountRef.current !== -1 && currentPendingCount > prevPendingCountRef.current) {
             const diff = currentPendingCount - prevPendingCountRef.current;

@@ -1600,17 +1600,17 @@ export const Reports: React.FC<ReportsProps> = ({
                 HIT LIST
               </div>
               <div className="thermal-event-details text-center font-normal uppercase pb-0.5 tracking-tight text-black break-words leading-tight">
-                <span className="thermal-event-no font-bold">EVT {evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
+                <span className="thermal-event-no font-bold">E{evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
               </div>
 
               <div className="w-full border-b border-dashed border-black my-1"></div>
 
               <div className="flex items-center font-normal text-black uppercase pt-1">
                 <span className="w-[1.8em] text-left shrink-0">SL</span>
-                <span className="w-[2.6em] text-left shrink-0">CH</span>
-                <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                <span className="w-[2.3em] text-left shrink-0">CH</span>
+                <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
               </div>
-              <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+              <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
               <div className="space-y-0 text-black">
                 {continuousHitParticipants.map((p, idx) => {
@@ -1618,11 +1618,11 @@ export const Reports: React.FC<ReportsProps> = ({
                   const clubNameStr = club?.name || p.club || 'BANDIPUR';
                   return (
                     <div key={`${p.chestNo}-${idx}`}>
-                      <div className="flex items-start py-1 text-black leading-tight">
+                      <div className="flex items-start py-[1px] text-black leading-[1.15]">
                         <span className="w-[1.8em] text-left font-normal shrink-0">{idx + 1}</span>
-                        <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{p.chestNo}</span>
-                        <div className="flex-1 min-w-0 text-left pl-1">
-                          <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name">
+                        <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{p.chestNo}</span>
+                        <div className="flex-1 min-w-0 text-left pl-0.5">
+                          <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name thermal-athlete-col-sm">
                             {p.candidateName} ({clubNameStr})
                           </div>
                         </div>
@@ -1688,17 +1688,17 @@ export const Reports: React.FC<ReportsProps> = ({
                 FINAL LIST
               </div>
               <div className="thermal-event-details text-center font-normal uppercase pb-0.5 tracking-tight text-black break-words leading-tight">
-                <span className="thermal-event-no font-bold">EVT {evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
+                <span className="thermal-event-no font-bold">E{evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
               </div>
 
               <div className="w-full border-b border-dashed border-black my-1"></div>
 
               <div className="flex items-center font-normal text-black uppercase pt-1">
                 <span className="w-[1.8em] text-left shrink-0">SL</span>
-                <span className="w-[2.6em] text-left shrink-0">CH</span>
-                <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                <span className="w-[2.3em] text-left shrink-0">CH</span>
+                <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
               </div>
-              <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+              <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
               <div className="space-y-0 text-black">
                 {finalistsList.map((f, idx) => {
@@ -1706,11 +1706,11 @@ export const Reports: React.FC<ReportsProps> = ({
                   const clubNameStr = club?.name || f.club || 'BANDIPUR';
                   return (
                     <div key={f.chestNo}>
-                      <div className="flex items-start py-1 text-black leading-tight">
+                      <div className="flex items-start py-[1px] text-black leading-[1.15]">
                         <span className="w-[1.8em] text-left font-normal shrink-0">{idx + 1}</span>
-                        <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{f.chestNo}</span>
-                        <div className="flex-1 min-w-0 text-left pl-1">
-                          <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name">
+                        <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{f.chestNo}</span>
+                        <div className="flex-1 min-w-0 text-left pl-0.5">
+                          <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name thermal-athlete-col-sm">
                             {f.candidateName} ({clubNameStr})
                           </div>
                         </div>
@@ -1774,20 +1774,20 @@ export const Reports: React.FC<ReportsProps> = ({
                 RANKING LIST
               </div>
               <div className="thermal-event-details text-center font-normal uppercase pb-0.5 tracking-tight text-black break-words leading-tight">
-                <span className="thermal-event-no font-bold">EVT {evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
+                <span className="thermal-event-no font-bold">E{evt.Evt_No}</span>{formatThermalEventSuffix(evt.Evt_Name, evt.Height, evt.Gender)}
               </div>
 
               <div className="w-full border-b border-dashed border-black my-1"></div>
 
               <div className="flex items-center font-normal text-black uppercase pt-1">
                 <span className="w-[2.2em] text-left shrink-0">RK</span>
-                <span className="w-[2.6em] text-left shrink-0">CH</span>
-                <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                <span className="w-[2.3em] text-left shrink-0">CH</span>
+                <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                 {isBroadJump && (
                   <span className="text-right pl-1 shrink-0">JMP</span>
                 )}
               </div>
-              <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+              <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
               <div className="space-y-0 text-black">
                 {ranked.length === 0 ? (
@@ -1803,18 +1803,20 @@ export const Reports: React.FC<ReportsProps> = ({
                     const jumpVal = isBroadJump ? (r.jumpRecord || r.resultValue || '—') : undefined;
                     return (
                       <div key={r.chestNo}>
-                        <div className="flex items-start py-1 text-black leading-tight">
+                        <div className="flex items-start py-[1px] text-black leading-[1.15]">
                           <span className="w-[2.2em] text-left font-normal shrink-0">
                             {getRankPosLabel(r.position, idx)}
                           </span>
-                          <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">
+                          <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">
                             {r.chestNo}
                           </span>
-                          <div className="flex-1 min-w-0 text-left font-normal uppercase pl-1">
+                          <div className="flex-1 min-w-0 text-left font-normal uppercase pl-0.5">
                             <ThermalTwoLineRecord
                               text={athleteDisplay}
                               rightText={jumpVal}
                               rightClassName="thermal-jump-record whitespace-nowrap"
+                              textClassName="thermal-athlete-col-sm"
+                              className="!leading-[1.15]"
                               deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
                             />
                           </div>
@@ -1889,12 +1891,8 @@ export const Reports: React.FC<ReportsProps> = ({
         </div>
 
         <div className="pb-0.5 font-normal flex items-center">
-          <span className="w-[2.7em] text-left shrink-0">RK</span>
-          <span className="flex-1 text-left pl-1 pr-1">CLUB</span>
-          <span className="w-[1.6em] text-center shrink-0">G</span>
-          <span className="w-[1.6em] text-center shrink-0">S</span>
-          <span className="w-[1.6em] text-center shrink-0">B</span>
-          <span className="w-[2.2em] text-right shrink-0">T</span>
+          <span className="w-[2.2em] text-left shrink-0">RK</span>
+          <span className="flex-1 text-left pl-1">Club</span>
         </div>
         <div className="w-full border-b border-black mb-0.5"></div>
 
@@ -1904,16 +1902,16 @@ export const Reports: React.FC<ReportsProps> = ({
             const rowWeight = idx === 0 ? 'font-bold' : 'font-normal';
             return (
               <div key={team.name} className="flex items-start leading-tight pb-0.5 border-b border-dotted border-black/50 last:border-b-0">
-                <span className={`w-[2.7em] text-left ${rowWeight} shrink-0`}>{rankLabel}</span>
-                <div className="flex-1 min-w-0 text-left pl-1 pr-1">
-                  <div className={`${rowWeight} uppercase thermal-record-clamp-2`}>
+                <span className={`w-[2.2em] text-left ${rowWeight} shrink-0`}>{rankLabel}</span>
+                <div className="flex-1 min-w-0 text-left pl-1">
+                  <div className={`${rowWeight} uppercase thermal-record-clamp-2 thermal-champ-club-name`}>
                     {team.name}
                   </div>
+                  <div className="font-normal mt-0.5 leading-tight">
+                    <span>G <span className="thermal-champ-g">{team.gold}</span> / S <span className="thermal-champ-s">{team.silver}</span> / B <span className="thermal-champ-b">{team.bronze}</span> / </span>
+                    <span className="font-bold">T <span className="thermal-champ-t">{team.points}</span></span>
+                  </div>
                 </div>
-                <span className={`w-[1.6em] text-center ${rowWeight} shrink-0 thermal-champ-g`}>{team.gold}</span>
-                <span className={`w-[1.6em] text-center ${rowWeight} shrink-0 thermal-champ-s`}>{team.silver}</span>
-                <span className={`w-[1.6em] text-center ${rowWeight} shrink-0 thermal-champ-b`}>{team.bronze}</span>
-                <span className={`w-[2.2em] text-right ${rowWeight} shrink-0 thermal-champ-t`}>{team.points}</span>
               </div>
             );
           })}

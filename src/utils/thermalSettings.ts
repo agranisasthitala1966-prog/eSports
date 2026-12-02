@@ -236,14 +236,14 @@ export function formatThermalEventLine(
   const nameUpper = (evtName || '').trim().toUpperCase();
 
   if (hasHeight) {
-    return `Evt ${evtNo}: ${nameUpper} (${heightDisp} • ${genderAbbr})`;
+    return `E${evtNo}: ${nameUpper} (${heightDisp} • ${genderAbbr})`;
   } else {
-    return `Evt ${evtNo}: ${nameUpper} : ${genderAbbr}`;
+    return `E${evtNo}: ${nameUpper} : ${genderAbbr}`;
   }
 }
 
 /**
- * Returns the suffix portion after "Evt <evtNo>" so <evtNo> can be styled consistently.
+ * Returns the suffix portion after "E<evtNo>" so <evtNo> can be styled consistently.
  */
 export function formatThermalEventSuffix(
   evtName: string,
@@ -383,6 +383,7 @@ export function generateThermalPrintCSS(settings: ThermalPrintSettings): string 
   const emphPt = Number((fontPt + 1.5).toFixed(1));
   const headerPt = Number((fontPt + 0.5).toFixed(1));
   const footerPt = Math.max(8, Number((fontPt - 1.5).toFixed(1)));
+  const athleteColPt = Math.max(7, Number((fontPt - 1).toFixed(1)));
 
   return `
     @page {
@@ -553,6 +554,13 @@ export function generateThermalPrintCSS(settings: ThermalPrintSettings): string 
       .thermal-printable-wrapper .thermal-footer-time,
       .thermal-printable-sheet .thermal-footer-time {
         font-size: ${footerPt}pt !important;
+      }
+
+      .thermal-athlete-col-sm,
+      .receipt .thermal-athlete-col-sm,
+      .thermal-printable-wrapper .thermal-athlete-col-sm,
+      .thermal-printable-sheet .thermal-athlete-col-sm {
+        font-size: ${athleteColPt}pt !important;
       }
 
       .receipt .thermal-record-clamp-1,

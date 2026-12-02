@@ -1638,7 +1638,7 @@ export const HitList: React.FC<HitListProps> = ({
                     <div className="font-bold uppercase">HIT LIST</div>
                     <div className="thermal-event-details font-normal mt-0.5 uppercase tracking-tight break-words leading-tight">
                       {currentEvent ? (
-                        <><span className="thermal-event-no font-bold">EVT {currentEvent.Evt_No}</span>{formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}</>
+                        <><span className="thermal-event-no font-bold">E{currentEvent.Evt_No}</span>{formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}</>
                       ) : ''}
                     </div>
                   </div>
@@ -1649,20 +1649,20 @@ export const HitList: React.FC<HitListProps> = ({
                   {/* Table Column Headers */}
                   <div className="flex items-center font-normal text-black uppercase pt-1">
                     <span className="w-[1.8em] text-left shrink-0">SL</span>
-                    <span className="w-[2.6em] text-left shrink-0">CH</span>
-                    <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                    <span className="w-[2.3em] text-left shrink-0">CH</span>
+                    <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                   </div>
-                  <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+                  <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
                   {/* Athletes List with dotted separators */}
                   <div className="space-y-0 text-black">
                     {enrolledCandidates.map((cand, idx) => (
                       <div key={cand.id || cand.chestNo}>
-                        <div className="flex items-start py-1 text-black leading-tight">
+                        <div className="flex items-start py-[1px] text-black leading-[1.15]">
                           <span className="w-[1.8em] text-left font-normal shrink-0">{idx + 1}</span>
-                          <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{cand.chestNo}</span>
-                          <div className="flex-1 min-w-0 text-left pl-1">
-                            <div className="font-normal uppercase thermal-record-clamp-1">
+                          <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{cand.chestNo}</span>
+                          <div className="flex-1 min-w-0 text-left pl-0.5">
+                            <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name thermal-athlete-col-sm">
                               {cand.name} ({cand.club || 'BANDIPUR'})
                             </div>
                           </div>
@@ -1960,7 +1960,7 @@ export const HitList: React.FC<HitListProps> = ({
                     <div className="font-bold uppercase">FINAL LIST</div>
                     <div className="thermal-event-details font-normal mt-0.5 uppercase tracking-tight break-words leading-tight">
                       {currentEvent ? (
-                        <><span className="thermal-event-no font-bold">EVT {currentEvent.Evt_No}</span>{formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}</>
+                        <><span className="thermal-event-no font-bold">E{currentEvent.Evt_No}</span>{formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}</>
                       ) : ''}
                     </div>
                   </div>
@@ -1971,20 +1971,20 @@ export const HitList: React.FC<HitListProps> = ({
                   {/* Table Column Headers */}
                   <div className="flex items-center font-normal text-black uppercase pt-1">
                     <span className="w-[1.8em] text-left shrink-0">SL</span>
-                    <span className="w-[2.6em] text-left shrink-0">CH</span>
-                    <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                    <span className="w-[2.3em] text-left shrink-0">CH</span>
+                    <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                   </div>
-                  <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+                  <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
                   {/* Finalists List with dotted separators */}
                   <div className="space-y-0 text-black">
                     {effectiveFinalists.map((cand, idx) => (
                       <div key={cand.chestNo}>
-                        <div className="flex items-start py-1 text-black leading-tight">
+                        <div className="flex items-start py-[1px] text-black leading-[1.15]">
                           <span className="w-[1.8em] text-left font-normal shrink-0">{idx + 1}</span>
-                          <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{cand.chestNo}</span>
-                          <div className="flex-1 min-w-0 text-left pl-1">
-                            <div className="font-normal uppercase thermal-record-clamp-1">
+                          <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{cand.chestNo}</span>
+                          <div className="flex-1 min-w-0 text-left pl-0.5">
+                            <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name thermal-athlete-col-sm">
                               {cand.candidateName} ({cand.club || 'BANDIPUR'})
                             </div>
                           </div>
@@ -2309,7 +2309,7 @@ export const HitList: React.FC<HitListProps> = ({
                     <div className="font-bold uppercase">RANKING LIST</div>
                     <div className="thermal-event-details font-normal mt-0.5 uppercase tracking-tight break-words leading-tight">
                       {currentEvent ? (
-                        <><span className="thermal-event-no font-bold">EVT {currentEvent.Evt_No}</span>{formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}</>
+                        <><span className="thermal-event-no font-bold">E{currentEvent.Evt_No}</span>{formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}</>
                       ) : ''}
                     </div>
                   </div>
@@ -2324,13 +2324,13 @@ export const HitList: React.FC<HitListProps> = ({
                         {/* Table Column Headers */}
                         <div className="flex items-center font-normal text-black uppercase pt-1">
                           <span className="w-[2.2em] text-left shrink-0">RK</span>
-                          <span className="w-[2.6em] text-left shrink-0">CH</span>
-                          <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                          <span className="w-[2.3em] text-left shrink-0">CH</span>
+                          <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                           {isBroadJump && (
                             <span className="text-right pl-1 shrink-0">JMP</span>
                           )}
                         </div>
-                        <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+                        <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
 
                         {/* Ranked Athletes List with dotted separators */}
                         <div className="space-y-0 text-black">
@@ -2349,14 +2349,16 @@ export const HitList: React.FC<HitListProps> = ({
                               const jumpVal = isBroadJump ? (w.jumpRecord || w.resultValue || '—') : undefined;
                               return (
                                 <div key={w.chestNo}>
-                                  <div className="flex items-start py-1 text-black leading-tight">
+                                  <div className="flex items-start py-[1px] text-black leading-[1.15]">
                                     <span className="w-[2.2em] text-left font-normal shrink-0">{rankLabel}</span>
-                                    <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{w.chestNo}</span>
-                                    <div className="flex-1 min-w-0 text-left font-normal uppercase pl-1">
+                                    <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{w.chestNo}</span>
+                                    <div className="flex-1 min-w-0 text-left font-normal uppercase pl-0.5">
                                       <ThermalTwoLineRecord
                                         text={athleteDisplay}
                                         rightText={jumpVal}
                                         rightClassName="thermal-jump-record whitespace-nowrap"
+                                        textClassName="thermal-athlete-col-sm"
+                                        className="!leading-[1.15]"
                                         deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
                                       />
                                     </div>
@@ -2666,7 +2668,7 @@ export const HitList: React.FC<HitListProps> = ({
                 {printModalType === 'hit' ? 'HIT LIST' : printModalType === 'final' ? 'FINAL LIST' : 'RANKING LIST'}
               </div>
               <div className="thermal-event-details font-normal mt-0.5 uppercase tracking-tight break-words leading-tight">
-                <span className="thermal-event-no font-bold">EVT {currentEvent.Evt_No}</span>
+                <span className="thermal-event-no font-bold">E{currentEvent.Evt_No}</span>
                 {formatThermalEventSuffix(currentEvent.Evt_Name, currentEvent.Height, currentEvent.Gender)}
               </div>
             </div>
@@ -2678,11 +2680,11 @@ export const HitList: React.FC<HitListProps> = ({
                   <>
                     <div className="flex items-center font-normal text-black uppercase pt-1">
                       <span className="w-[2.2em] text-left shrink-0">RK</span>
-                      <span className="w-[2.6em] text-left shrink-0">CH</span>
-                      <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                      <span className="w-[2.3em] text-left shrink-0">CH</span>
+                      <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                       {isBroadJump && <span className="text-right pl-1 shrink-0">JMP</span>}
                     </div>
-                    <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+                    <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
                     <div className="space-y-0 text-black">
                       {rankedWinners.length === 0 ? (
                         <div className="italic text-center py-2 text-slate-600">No rankings declared yet for this event.</div>
@@ -2697,14 +2699,16 @@ export const HitList: React.FC<HitListProps> = ({
                           const jumpVal = isBroadJump ? (w.jumpRecord || w.resultValue || '—') : undefined;
                           return (
                             <div key={w.chestNo}>
-                              <div className="flex items-start py-1 text-black leading-tight">
+                              <div className="flex items-start py-[1px] text-black leading-[1.15]">
                                 <span className="w-[2.2em] text-left font-normal shrink-0">{rankLabel}</span>
-                                <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{w.chestNo}</span>
-                                <div className="flex-1 min-w-0 text-left font-normal uppercase pl-1">
+                                <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{w.chestNo}</span>
+                                <div className="flex-1 min-w-0 text-left font-normal uppercase pl-0.5">
                                   <ThermalTwoLineRecord
                                     text={athleteDisplay}
                                     rightText={jumpVal}
                                     rightClassName="thermal-jump-record whitespace-nowrap"
+                                    textClassName="thermal-athlete-col-sm"
+                                    className="!leading-[1.15]"
                                     deps={[thermalConfig.printableWidth, thermalConfig.fontSize, thermalConfig.lineSpacing, thermalConfig.marginHorizontal]}
                                   />
                                 </div>
@@ -2764,21 +2768,21 @@ export const HitList: React.FC<HitListProps> = ({
               <>
                 <div className="flex items-center font-normal text-black uppercase pt-1">
                   <span className="w-[1.8em] text-left shrink-0">SL</span>
-                  <span className="w-[2.6em] text-left shrink-0">CH</span>
-                  <span className="flex-1 text-left pl-1">ATHLETE (CLUB)</span>
+                  <span className="w-[2.3em] text-left shrink-0">CH</span>
+                  <span className="flex-1 text-left pl-0.5">ATHLETE (CLUB)</span>
                 </div>
-                <div className="w-full border-b-2 border-black mb-1 mt-0.5"></div>
+                <div className="w-full border-b-2 border-black mb-0.5 mt-0.5"></div>
                 <div className="space-y-0 text-black">
                   {(printModalType === 'hit'
                     ? enrolledCandidates.map((c) => ({ chestNo: c.chestNo, name: c.name, club: c.club }))
                     : effectiveFinalists.map((f) => ({ chestNo: f.chestNo, name: f.candidateName, club: f.club }))
                   ).map((row, idx) => (
                     <div key={`${row.chestNo}-${idx}`}>
-                      <div className="flex items-start py-1 text-black leading-tight">
+                      <div className="flex items-start py-[1px] text-black leading-[1.15]">
                         <span className="w-[1.8em] text-left font-normal shrink-0">{idx + 1}</span>
-                        <span className="w-[2.6em] text-left font-normal shrink-0 thermal-chest-no">{row.chestNo}</span>
-                        <div className="flex-1 min-w-0 text-left pl-1">
-                          <div className="font-normal uppercase thermal-record-clamp-1">
+                        <span className="w-[2.0em] text-left font-normal shrink-0 thermal-chest-no">{row.chestNo}</span>
+                        <div className="flex-1 min-w-0 text-left pl-0.5">
+                          <div className="font-normal uppercase thermal-record-clamp-1 thermal-athlete-name thermal-athlete-col-sm">
                             {row.name} ({row.club || 'BANDIPUR'})
                           </div>
                         </div>

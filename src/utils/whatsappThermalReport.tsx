@@ -54,9 +54,9 @@ const formatEventTitle = (evt: { Evt_No: string | number; Evt_Name: string; Heig
     : (g || 'ALL');
 
   if (hasHeight) {
-    return `Evt ${evt.Evt_No}: ${evt.Evt_Name.toUpperCase()} (${heightStr} • ${genderAbbr})`;
+    return `E${evt.Evt_No}: ${evt.Evt_Name.toUpperCase()} (${heightStr} • ${genderAbbr})`;
   } else {
-    return `Evt ${evt.Evt_No}: ${evt.Evt_Name.toUpperCase()} : ${genderAbbr}`;
+    return `E${evt.Evt_No}: ${evt.Evt_Name.toUpperCase()} : ${genderAbbr}`;
   }
 };
 
@@ -84,12 +84,12 @@ export const generateHitListWhatsAppText = (
   lines.push(centerText('HIT LIST', 32));
   lines.push(centerText(evtTitle, 32));
   lines.push(divider);
-  lines.push('SL  CH   ATHLETE (CLUB)');
+  lines.push('SL  CH  ATHLETE (CLUB)');
   lines.push(divider);
 
   candidates.forEach((c, idx) => {
     const sl = String(idx + 1).padEnd(4, ' ');
-    const ch = String(c.chestNo).padEnd(5, ' ');
+    const ch = String(c.chestNo).padEnd(4, ' ');
     const club = c.club ? ` (${c.club})` : '';
     const athlete = `${c.name}${club}`.toUpperCase();
     const row = `${sl}${ch}${athlete}`;
@@ -129,12 +129,12 @@ export const generateFinalListWhatsAppText = (
   lines.push(centerText('FINAL LIST', 32));
   lines.push(centerText(evtTitle, 32));
   lines.push(divider);
-  lines.push('SL  CH   ATHLETE (CLUB)');
+  lines.push('SL  CH  ATHLETE (CLUB)');
   lines.push(divider);
 
   finalists.forEach((f, idx) => {
     const sl = String(idx + 1).padEnd(4, ' ');
-    const ch = String(f.chestNo).padEnd(5, ' ');
+    const ch = String(f.chestNo).padEnd(4, ' ');
     const club = f.club ? ` (${f.club})` : '';
     const athlete = `${f.candidateName}${club}`.toUpperCase();
     const row = `${sl}${ch}${athlete}`;
@@ -177,9 +177,9 @@ export const generateRankListWhatsAppText = (
   lines.push(divider);
 
   if (isBroadJump) {
-    lines.push('RANK CH   ATHLETE (CLUB)   JUMP');
+    lines.push('RANK CH  ATHLETE (CLUB)   JUMP');
   } else {
-    lines.push('RANK CH   ATHLETE (CLUB)');
+    lines.push('RANK CH  ATHLETE (CLUB)');
   }
   lines.push(divider);
 
@@ -189,7 +189,7 @@ export const generateRankListWhatsAppText = (
     winners.forEach((w, idx) => {
       const p = (w.position && w.position > 0) ? w.position : (idx + 1);
       const rankLabel = (p === 1 ? '1st' : p === 2 ? '2nd' : p === 3 ? '3rd' : `${p}th`).padEnd(5, ' ');
-      const ch = String(w.chestNo).padEnd(5, ' ');
+      const ch = String(w.chestNo).padEnd(4, ' ');
       const isSelf = (w.club || '').trim().toUpperCase() === 'SELF';
       const clubStr = (!isSelf && w.club) ? w.club.trim().toUpperCase() : '';
       const athlete = `${w.candidateName}${clubStr ? ` (${clubStr})` : ''}`.toUpperCase();
@@ -274,8 +274,8 @@ export const generateCompactEventWhatsAppText = (
     : (g || 'ALL');
 
   const evtDetails = hasHeight
-    ? `EVT ${event.Evt_No}: ${event.Evt_Name.toUpperCase()} (${heightStr} • ${genderAbbr})`
-    : `EVT ${event.Evt_No}: ${event.Evt_Name.toUpperCase()} : ${genderAbbr}`;
+    ? `E${event.Evt_No}: ${event.Evt_Name.toUpperCase()} (${heightStr} • ${genderAbbr})`
+    : `E${event.Evt_No}: ${event.Evt_Name.toUpperCase()} : ${genderAbbr}`;
 
   const lines: string[] = [];
   lines.push('```');
@@ -331,17 +331,13 @@ export const generateChampionshipWhatsAppText = (
   lines.push('```');
   lines.push('TOP 3 CLUBS');
   lines.push(divider);
-  lines.push('RK  CLUB            G  S  B   T');
+  lines.push('RK  Club');
   lines.push(divider);
   top3Clubs.forEach((team, idx) => {
     const rk = (idx === 0 ? '1ST' : idx === 1 ? '2ND' : '3RD').padEnd(4, ' ');
     const nm = team.name.toUpperCase();
-    const clubCol = (nm.length > 15 ? nm.slice(0, 12).trimEnd() + '...' : nm).padEnd(16, ' ');
-    const g = String(team.gold).padStart(1, ' ').padEnd(3, ' ');
-    const s = String(team.silver).padStart(1, ' ').padEnd(3, ' ');
-    const b = String(team.bronze).padStart(1, ' ').padEnd(3, ' ');
-    const t = String(team.points).padStart(2, ' ');
-    lines.push(`${rk}${clubCol}${g}${s}${b}${t}`);
+    lines.push(`${rk}${nm}`);
+    lines.push(`    G ${team.gold} / S ${team.silver} / B ${team.bronze} / T ${team.points}`);
   });
   lines.push('```');
   return lines.join('\n');
