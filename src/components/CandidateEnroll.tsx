@@ -2282,14 +2282,32 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                                   </div>
                                 );
                               })}
-                            </div>
-                          )}
-                          {selectedEvents.length > 0 && (
-                            <div
-                              id="client-selected-events-summary"
-                              className="pt-0.5 text-xs font-normal text-amber-200 leading-snug"
-                            >
-                              Selected Events: {selectedEvents.join(', ')}
+                              {selectedEvents.length > 0 && (() => {
+                                const evCount = clientStepEvents.length;
+                                const baseSpanClass = evCount % 2 === 0 ? 'col-span-2' : 'col-span-1 self-end';
+                                const smSpanClass =
+                                  evCount % 3 === 0
+                                    ? 'sm:col-span-3 sm:self-auto'
+                                    : evCount % 3 === 1
+                                    ? 'sm:col-span-2 sm:self-end'
+                                    : 'sm:col-span-1 sm:self-end';
+                                const mdSpanClass =
+                                  evCount % 4 === 0
+                                    ? 'md:col-span-4 md:self-auto'
+                                    : evCount % 4 === 1
+                                    ? 'md:col-span-3 md:self-end'
+                                    : evCount % 4 === 2
+                                    ? 'md:col-span-2 md:self-end'
+                                    : 'md:col-span-1 md:self-end';
+                                return (
+                                  <div
+                                    id="client-selected-events-summary"
+                                    className={`${baseSpanClass} ${smSpanClass} ${mdSpanClass} text-xs font-normal text-amber-200 leading-tight text-right pb-0.5`}
+                                  >
+                                    Selected Events: {selectedEvents.join(', ')}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           )}
                         </div>

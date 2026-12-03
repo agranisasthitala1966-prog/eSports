@@ -1271,9 +1271,6 @@ export default function App() {
         groupedByClub.set(clubKey, arr);
       });
 
-      let totalUploaded = 0;
-      let lastClubName = storedClientClub || 'SELF';
-
       for (const [clubKey, groupCandidates] of groupedByClub.entries()) {
         const groupMobile =
           storedClientMobile ||
@@ -1291,8 +1288,6 @@ export default function App() {
 
         clientStorage.markSynced(groupCandidates.map((c) => c.id), new Date().toISOString());
         setCandidates(sanitizeUniqueCandidates(clientStorage.getCandidates()));
-        totalUploaded += groupCandidates.length;
-        lastClubName = clubKey;
       }
 
       const updatedUploads = await api.getUploads().catch(() => []);
@@ -1301,10 +1296,7 @@ export default function App() {
 
       setSyncNotice({
         type: 'success',
-        message:
-          totalUploaded > 1
-            ? `Uploaded all ${totalUploaded} pending athlete(s) for "${lastClubName}" to server as a whole batch!`
-            : `Upload successful! ${totalUploaded} athlete(s) for "${lastClubName}" submitted to server review queue!`,
+        message: 'Upload: Posted to server',
       });
       setTimeout(() => setSyncNotice(null), 6000);
     } catch (err: any) {
@@ -1379,7 +1371,7 @@ export default function App() {
 
       setSyncNotice({
         type: 'success',
-        message: `Complete batch upload successful! ${allLocal.length} athlete(s) for "${clientClubName}" submitted to server review queue.`,
+        message: 'Upload: Posted to server',
       });
       setTimeout(() => setSyncNotice(null), 6000);
     } catch (err: any) {
