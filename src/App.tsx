@@ -832,6 +832,10 @@ export default function App() {
   // Double-tap mobile bottom back button to exit the app silently (no extra message/subtitle)
   const exitArmedUntilRef = useRef<number>(0);
   const exitRearmTimerRef = useRef<number | null>(null);
+  const enrollWizardBackRef = useRef<(() => boolean) | null>(null);
+  const registerEnrollBackHandler = useCallback((fn: (() => boolean) | null) => {
+    enrollWizardBackRef.current = fn;
+  }, []);
   const exitBootIdRef = useRef<string>(
     typeof window !== 'undefined'
       ? ((window as unknown as { __esportsExitBootId?: string }).__esportsExitBootId ||= `${Date.now()}-${Math.random().toString(36).slice(2)}`)
@@ -913,6 +917,16 @@ export default function App() {
         }
         exitArmedUntilRef.current = 0;
         setActiveTab(candidatesReturnTabRef.current);
+        return;
+      }
+
+      // Single mobile back press inside Client Enroll wizard scrolls back to immediate previous page
+      if (activeTabRef.current === 'enroll' && enrollWizardBackRef.current?.()) {
+        if (exitRearmTimerRef.current !== null) {
+          window.clearTimeout(exitRearmTimerRef.current);
+          exitRearmTimerRef.current = null;
+        }
+        exitArmedUntilRef.current = 0;
         return;
       }
 
@@ -1766,6 +1780,7 @@ export default function App() {
             onCancelChest={handleCancelCandidateChest}
             onSaveClub={handleSaveClub}
             onRefreshLiveStatus={() => loadData(true)}
+            registerBackHandler={registerEnrollBackHandler}
           />
         )}
 

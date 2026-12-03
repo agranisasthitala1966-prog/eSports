@@ -395,6 +395,7 @@ export const EventMaster: React.FC<EventMasterProps> = ({
           <table className="w-full text-left text-sm border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs font-bold uppercase tracking-wider">
+                <th className="py-3.5 px-4 text-left w-24">Actions</th>
                 <th className="py-3.5 px-4 w-20">Evt_No</th>
                 <th className="py-3.5 px-4">Evt_Name</th>
                 <th className="py-3.5 px-4">Height</th>
@@ -402,12 +403,34 @@ export const EventMaster: React.FC<EventMasterProps> = ({
                 <th className="py-3.5 px-4 text-right">Fees</th>
                 <th className="py-3.5 px-4 text-center w-28">Required Hit</th>
                 <th className="py-3.5 px-4 text-center w-24">Final</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {events.map((evt) => (
                 <tr key={evt.Evt_No} className="hover:bg-slate-50/60 transition-colors">
+                  <td className="py-3 px-4 text-left">
+                    <div className="flex items-center justify-start gap-1.5">
+                      <button
+                        onClick={() => handleEdit(evt)}
+                        className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="Edit Event"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={async () => {
+                          if (window.confirm(`Delete Event #${evt.Evt_No} (${evt.Evt_Name})?`)) {
+                            await onDeleteEvent(evt.Evt_No);
+                          }
+                        }}
+                        className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                        title="Delete Event"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </td>
+
                   <td className="py-3 px-4 font-mono font-bold text-blue-900">
                     <span className="bg-blue-50 text-blue-800 border border-blue-200 px-2.5 py-0.5 rounded-md text-xs">
                       #{evt.Evt_No}
@@ -472,29 +495,6 @@ export const EventMaster: React.FC<EventMasterProps> = ({
                         title={evt.requiredFinal !== false ? 'Final: Enabled' : 'Final: Disabled'}
                       />
                     </label>
-                  </td>
-
-                  <td className="py-3 px-4 text-right">
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        onClick={() => handleEdit(evt)}
-                        className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                        title="Edit Event"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={async () => {
-                          if (window.confirm(`Delete Event #${evt.Evt_No} (${evt.Evt_Name})?`)) {
-                            await onDeleteEvent(evt.Evt_No);
-                          }
-                        }}
-                        className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                        title="Delete Event"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
                   </td>
                 </tr>
               ))}

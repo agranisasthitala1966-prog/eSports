@@ -6,7 +6,7 @@ import {
   SportsMeetSettings 
 } from '../types';
 import { api } from '../services/api';
-import { isEventCardEnabled, parseHeightToInches, isClubAllowedForEvent0 } from '../utils/heightRules';
+import { isEventCardEnabled, parseHeightToInches, isClubAllowedForEvent0, hasExactMasterCombination, isDirectEvent } from '../utils/heightRules';
 import { 
   UserPlus, 
   AlertTriangle,
@@ -32,6 +32,9 @@ import {
   RefreshCw,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
   WifiOff,
 } from 'lucide-react';
 import { EventHeat, EventResult } from '../types';
@@ -65,6 +68,7 @@ interface CandidateEnrollProps {
   onCancelChest?: (id: string) => Promise<void> | void;
   onSaveClub?: (clubData: Partial<Club>) => Promise<void> | void;
   onRefreshLiveStatus?: () => Promise<void> | void;
+  registerBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 interface LastTwoEntriesDisplayProps {
@@ -431,6 +435,8 @@ const LastTwoEntriesDisplay: React.FC<LastTwoEntriesDisplayProps> = ({
   );
 };
 
+let hasCompletedReloadClubBlink = false;
+
 export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   events,
   clubs,
@@ -453,6 +459,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   onCancelChest,
   onSaveClub,
   onRefreshLiveStatus,
+  registerBackHandler,
 }) => {
   // Client's Club Name: persisted in localStorage so mobile install & QR reopen remember it
   const [clientClubName, setClientClubName] = useState<string>(() => {
@@ -568,6 +575,31 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
   const [isClubSectionExpanded, setIsClubSectionExpanded] = useState<boolean>(() => getInitialClientSections().club);
   const [isEnrollSectionExpanded, setIsEnrollSectionExpanded] = useState<boolean>(() => getInitialClientSections().enroll);
+  const [shouldBlinkClubOnReload, setShouldBlinkClubOnReload] = useState<boolean>(false);
+  const [blinkEnrollRowTwice, setBlinkEnrollRowTwice] = useState<boolean>(false);
+  const [enrollStep, setEnrollStep] = useState<0 | 1 | 2>(0);
+  const [isDirectEventSelection, setIsDirectEventSelection] = useState<boolean>(false);
+
+  const enrollStepRef = useRef(enrollStep);
+  enrollStepRef.current = enrollStep;
+  const isEnrollExpandedRef = useRef(isEnrollSectionExpanded);
+  isEnrollExpandedRef.current = isEnrollSectionExpanded;
+
+  const advanceEnrollStep = (nextStep: 1 | 2) => {
+    setEnrollStep(nextStep);
+    if (typeof window !== 'undefined') {
+      try {
+        const st = (window.history.state || {}) as Record<string, unknown>;
+        window.history.pushState(
+          { ...st, __enrollWizardStep: nextStep, __exitGuard: true, __activated: true },
+          '',
+          window.location.href
+        );
+      } catch {
+        // ignore history errors if sandboxed
+      }
+    }
+  };
 
   useEffect(() => {
     if (mode !== 'client') return;
@@ -584,11 +616,15 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   }, [mode, isClubSectionExpanded, isEnrollSectionExpanded]);
 
   const autoCollapseClubTimerRef = useRef<number | null>(null);
+  const postClubMinimizeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (autoCollapseClubTimerRef.current !== null) {
         window.clearTimeout(autoCollapseClubTimerRef.current);
+      }
+      if (postClubMinimizeTimerRef.current !== null) {
+        window.clearTimeout(postClubMinimizeTimerRef.current);
       }
     };
   }, []);
@@ -616,16 +652,28 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       window.clearTimeout(autoCollapseClubTimerRef.current);
       autoCollapseClubTimerRef.current = null;
     }
+    if (postClubMinimizeTimerRef.current !== null) {
+      window.clearTimeout(postClubMinimizeTimerRef.current);
+      postClubMinimizeTimerRef.current = null;
+    }
     if (!validateClientClubMobileForLeave(mobileOverride)) {
       return;
     }
     setClientClubMobileError(null);
     setIsClubSectionExpanded(false);
-    setIsEnrollSectionExpanded(true);
-    setTimeout(() => {
-      const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
-      candNameInput?.focus();
-    }, 60);
+    setIsEnrollSectionExpanded(false);
+    setEnrollStep(0);
+    setBlinkEnrollRowTwice(true);
+    postClubMinimizeTimerRef.current = window.setTimeout(() => {
+      postClubMinimizeTimerRef.current = null;
+      setBlinkEnrollRowTwice(false);
+      setEnrollStep(0);
+      setIsEnrollSectionExpanded(true);
+      setTimeout(() => {
+        const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+        candNameInput?.focus();
+      }, 60);
+    }, 1120);
   };
 
   const handleClientClubMobileChange = (val: string) => {
@@ -774,6 +822,32 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
   // Client Club Echo OFF state: only on client's enroll page
   const isClientEchoOff = mode === 'client' && settings?.clientResponseEnabled === false;
+  const isClubEchoOffRef = useRef(isClientEchoOff);
+  isClubEchoOffRef.current = isClientEchoOff;
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    const handler = (): boolean => {
+      if (mode !== 'client' || isClubEchoOffRef.current || !isEnrollExpandedRef.current) {
+        return false;
+      }
+      if (enrollStepRef.current === 2) {
+        setEnrollStep(1);
+        return true;
+      }
+      if (enrollStepRef.current === 1) {
+        setEnrollStep(0);
+        setTimeout(() => {
+          const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+          candNameInput?.focus();
+        }, 60);
+        return true;
+      }
+      return false;
+    };
+    registerBackHandler(handler);
+    return () => registerBackHandler(null);
+  }, [mode, registerBackHandler]);
   const [activePieModalKey, setActivePieModalKey] = useState<
     'totalCandidates' | 'hitPending' | 'hitCompleted' | 'finalPrepared' | 'resultDeclared' | 'totalClubs' | null
   >(null);
@@ -797,6 +871,54 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       setActivePieModalKey(null);
     }
   }, [isClientEchoOff]);
+
+  useEffect(() => {
+    if (hasCompletedReloadClubBlink) return;
+    if (
+      mode !== 'client' ||
+      isClientEchoOff ||
+      isClubSectionExpanded ||
+      !clientClubName.trim()
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let startTimer: number | null = null;
+    let endTimer: number | null = null;
+
+    const startBlinkSequence = () => {
+      if (cancelled || hasCompletedReloadClubBlink) return;
+      setShouldBlinkClubOnReload(true);
+      endTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        hasCompletedReloadClubBlink = true;
+        setShouldBlinkClubOnReload(false);
+      }, 2100);
+    };
+
+    const bootShell = typeof document !== 'undefined' ? document.getElementById('esports-boot-shell') : null;
+    if (bootShell) {
+      const waitForSplash = (attempts = 0) => {
+        if (cancelled || hasCompletedReloadClubBlink) return;
+        const el = document.getElementById('esports-boot-shell');
+        if (!el || attempts >= 25) {
+          startTimer = window.setTimeout(startBlinkSequence, 80);
+        } else {
+          startTimer = window.setTimeout(() => waitForSplash(attempts + 1), 100);
+        }
+      };
+      waitForSplash();
+    } else {
+      startTimer = window.setTimeout(startBlinkSequence, 120);
+    }
+
+    return () => {
+      cancelled = true;
+      if (startTimer !== null) window.clearTimeout(startTimer);
+      if (endTimer !== null) window.clearTimeout(endTimer);
+    };
+  }, [mode, isClientEchoOff, isClubSectionExpanded, clientClubName]);
 
   useEffect(() => {
     if (!activePieModalKey) return;
@@ -864,8 +986,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       }
       setIsClubSectionExpanded(false);
       setIsEnrollSectionExpanded(true);
-      setHeight(candidateToEdit.height === 'ALL' ? '' : (candidateToEdit.height || ''));
-      setGender(candidateToEdit.gender === 'ALL' ? '' : (candidateToEdit.gender || ''));
+      setEnrollStep(0);
+      setIsDirectEventSelection(false);
+      setHeight(candidateToEdit.height === 'ALL' ? (mode === 'client' ? 'ALL' : '') : (candidateToEdit.height || ''));
+      setGender(candidateToEdit.gender === 'ALL' ? (mode === 'client' ? 'ALL' : '') : (candidateToEdit.gender || ''));
       
       // Normalize feeStatus
       const rawStatus = candidateToEdit.feeStatus || 'Paid';
@@ -917,7 +1041,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       setSelectedEvents(nextSelected);
 
       // Requirement: "on deselect all event thumbnails all cards must be enable and Height & gender combo to value All"
-      if (nextSelected.length === 0) {
+      if (nextSelected.length === 0 && (mode !== 'client' || isDirectEventSelection)) {
         setHeight('');
         setGender('');
       }
@@ -1111,15 +1235,48 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     }
   };
 
-  // Height filter change: clears selected events on changing combo as requested by user
+  const isGenderOptionEnabledForHeight = (gOption: string, selectedHeight: string): boolean => {
+    if (!selectedHeight) return true;
+    const hUp = selectedHeight.trim().toUpperCase();
+    const gUp = gOption.trim().toUpperCase();
+    if (hUp === 'ALL') return gUp === 'ALL';
+    const inches = parseHeightToInches(selectedHeight);
+    if (inches >= 40 && inches <= 44) return gUp === 'CHILDRENS';
+    if (inches > 44) return gUp === 'BOYS' || gUp === 'GIRLS';
+    return true;
+  };
+
+  const formatClientHeightGenderTag = (h: string, g: string): string => {
+    if (!h && !g && selectedEvents.length === 0) {
+      return '-- · --';
+    }
+    const hClean = h ? h.replace(/``/g, '"').replace(/`/g, "'") : 'ALL';
+    const gUp = (g || 'ALL').trim().toUpperCase();
+    const gTag =
+      gUp === 'CHILDRENS' || gUp === 'CHILDREN' || gUp === 'C'
+        ? 'C'
+        : gUp === 'BOYS' || gUp === 'B'
+        ? 'B'
+        : gUp === 'GIRLS' || gUp === 'G'
+        ? 'G'
+        : 'ALL';
+    return `${hClean} · ${gTag}`;
+  };
+
+  // Height filter change: keeps already selected gender if valid for new height, else resets gender immediately
   const handleHeightChange = (newHeight: string) => {
+    setIsDirectEventSelection(false);
     setHeight(newHeight);
+    if (mode === 'client' && gender && !isGenderOptionEnabledForHeight(gender, newHeight)) {
+      setGender('');
+    }
     setSelectedEvents([]);
     setKeypadInput('');
   };
 
   // Gender filter change: clears selected events on changing combo as requested by user
   const handleGenderChange = (newGender: string) => {
+    setIsDirectEventSelection(false);
     setGender(newGender);
     setSelectedEvents([]);
     setKeypadInput('');
@@ -1137,6 +1294,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     setFeeStatus('Due');
     setSelectedEvents([]);
     setKeypadInput('');
+    setEnrollStep(0);
+    setIsDirectEventSelection(false);
     setFeedbackMsg(null);
     if (onCancelEdit) onCancelEdit();
   };
@@ -1239,6 +1398,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       setFeeStatus('Due');
       setSelectedEvents([]);
       setKeypadInput('');
+      setEnrollStep(0);
 
       // Auto-focus back to candidate name for rapid next entry
       setTimeout(() => {
@@ -1519,6 +1679,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
           onClick={
             mode === 'client' && !isClientEchoOff && !isClubSectionExpanded
               ? () => {
+                  hasCompletedReloadClubBlink = true;
+                  setShouldBlinkClubOnReload(false);
                   setIsClubSectionExpanded(true);
                   setIsEnrollSectionExpanded(false);
                   setTimeout(() => {
@@ -1657,7 +1819,15 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                     <div className="flex items-center gap-2 min-w-0">
                       <Building2 className="w-3.5 h-3.5 text-[#0d356b] shrink-0" />
                       {clientClubName.trim() ? (
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 uppercase tracking-wide truncate">
+                        <span
+                          onAnimationEnd={() => {
+                            hasCompletedReloadClubBlink = true;
+                            setShouldBlinkClubOnReload(false);
+                          }}
+                          className={`text-xs sm:text-sm font-extrabold text-slate-900 uppercase tracking-wide truncate ${
+                            shouldBlinkClubOnReload ? 'animate-club-reload-blink-thrice' : ''
+                          }`}
+                        >
                           {clientClubName.trim()}
                         </span>
                       ) : (
@@ -1671,6 +1841,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       id="btn-edit-client-club"
                       onClick={(e) => {
                         e.stopPropagation();
+                        hasCompletedReloadClubBlink = true;
+                        setShouldBlinkClubOnReload(false);
                         setIsClubSectionExpanded(true);
                         setIsEnrollSectionExpanded(false);
                         setTimeout(() => {
@@ -1720,69 +1892,502 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
           )}
         </div>
 
-        {/* Client Echo ON: Minimize / Expand icon-only toggle header bar for Enrollment Section (same height as minimized club row) */}
+        {/* Client Echo ON: Button header bar for Enrollment Section (same caption, look, size, position with '+' icon on the right) */}
         {mode === 'client' && !isClientEchoOff && (
-          <div
+          <button
+            type="button"
+            id="btn-toggle-client-enroll-section"
             onClick={() => {
-              const nextExpanded = !isEnrollSectionExpanded;
-              if (nextExpanded && !validateClientClubMobileForLeave()) {
+              if (!validateClientClubMobileForLeave()) {
                 return;
               }
-              setIsEnrollSectionExpanded(nextExpanded);
-              if (nextExpanded) {
-                setIsClubSectionExpanded(false);
+              if (postClubMinimizeTimerRef.current !== null) {
+                window.clearTimeout(postClubMinimizeTimerRef.current);
+                postClubMinimizeTimerRef.current = null;
               }
+              setBlinkEnrollRowTwice(false);
+              setIsClubSectionExpanded(false);
+              setEnrollStep(0);
+              setIsEnrollSectionExpanded(true);
+              setTimeout(() => {
+                const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+                candNameInput?.focus();
+              }, 60);
             }}
-            className={`h-9 px-3.5 sm:px-5 flex items-center justify-between gap-2 transition-colors cursor-pointer select-none ${
+            aria-expanded={isEnrollSectionExpanded}
+            aria-label="Open candidate enrollment"
+            className={`w-full h-9 px-3.5 sm:px-5 flex items-center justify-between gap-2 transition-colors cursor-pointer select-none ${
               isEnrollSectionExpanded
-                ? 'bg-[#0d356b] border-b border-[#1c4d8d]'
+                ? 'bg-sky-200 hover:bg-sky-100 border-b border-sky-300'
                 : 'bg-zinc-300 hover:bg-zinc-200 border-b border-zinc-400/70'
-            }`}
+            } ${blinkEnrollRowTwice ? 'animate-enroll-row-blink-twice' : ''}`}
           >
             <div className="flex items-center gap-2 min-w-0">
-              <UserPlus className={`w-3.5 h-3.5 shrink-0 ${isEnrollSectionExpanded ? 'text-amber-400' : 'text-[#0d356b]'}`} />
-              <span className={`text-xs sm:text-sm font-bold truncate ${isEnrollSectionExpanded ? 'text-slate-100' : 'text-slate-900'}`}>
+              <UserPlus className="w-3.5 h-3.5 shrink-0 text-[#0d356b]" />
+              <span className={`text-xs sm:text-sm font-bold truncate ${isEnrollSectionExpanded ? 'text-[#0d356b]' : 'text-slate-900'}`}>
                 {isEnrollSectionExpanded ? 'Candidate Enrollment' : 'প্রতিযোগীর নাম নথিভুক্ত করুন'}
               </span>
             </div>
-            <button
-              type="button"
-              id="btn-toggle-client-enroll-section"
-              onClick={(e) => {
-                e.stopPropagation();
-                const nextExpanded = !isEnrollSectionExpanded;
-                if (nextExpanded && !validateClientClubMobileForLeave()) {
-                  return;
-                }
-                setIsEnrollSectionExpanded(nextExpanded);
-                if (nextExpanded) {
-                  setIsClubSectionExpanded(false);
-                }
-              }}
-              aria-expanded={isEnrollSectionExpanded}
-              aria-label={isEnrollSectionExpanded ? 'Minimize enrollment section' : 'Expand enrollment section'}
-              title={isEnrollSectionExpanded ? 'Minimize' : 'Expand'}
-              className={`w-6 h-6 flex items-center justify-center rounded-md active:scale-95 transition-all cursor-pointer shrink-0 ${
+            <span
+              aria-hidden="true"
+              className={`w-6 h-6 flex items-center justify-center rounded-md active:scale-95 transition-all shrink-0 ${
                 isEnrollSectionExpanded
-                  ? 'bg-[#002c61] hover:bg-[#003a7d] text-amber-400 border border-[#194a8a]'
-                  : 'bg-zinc-200 hover:bg-zinc-100 text-[#0d356b] border border-zinc-400'
+                  ? 'bg-[#0d356b] text-amber-400 border border-[#194a8a]'
+                  : 'bg-zinc-200 text-[#0d356b] border border-zinc-400'
               }`}
             >
-              {isEnrollSectionExpanded ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-          </div>
+              <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
+            </span>
+          </button>
         )}
 
         {/* Content Container: Collapsed when club echo is off, or in client mode when minimized */}
         {!isClientEchoOff && (mode !== 'client' || isEnrollSectionExpanded) && (
-        <div className={`p-3 sm:p-4 lg:p-4 ${mode === 'client' ? 'bg-[#0d356b]' : ''}`}>
+        <div className={mode === 'client' ? 'px-3 pt-2 pb-0 sm:px-4 sm:pt-2.5 sm:pb-0 bg-[#0d356b]' : 'p-3 sm:p-4 lg:p-4'}>
           
           {/* Form */}
           <form onSubmit={handleSubmit}>
+            {mode === 'client' ? (
+              (() => {
+                const hasCandidateName = name.trim().length > 0;
+                const isBothAllSelected =
+                  height.trim().toUpperCase() === 'ALL' &&
+                  gender.trim().toUpperCase() === 'ALL';
+                const isStep1ComboValid =
+                  height !== '' &&
+                  gender !== '' &&
+                  (isBothAllSelected || hasExactMasterCombination(height, gender, events));
+                const canBlinkRightOnStep0 = enrollStep === 0 && hasCandidateName;
+                const canBlinkRightOnStep1 = enrollStep === 1 && isStep1ComboValid;
+                const isRightArrowDisabled =
+                  enrollStep === 2 ||
+                  (enrollStep === 0 && !hasCandidateName) ||
+                  (enrollStep === 1 && !isStep1ComboValid);
+                const isRightArrowBlinking = canBlinkRightOnStep0 || canBlinkRightOnStep1;
+
+                const hasSpecificFilter = Boolean(
+                  (height && height !== 'ALL') || (gender && gender !== 'ALL')
+                );
+                const hasValidCombo =
+                  !hasSpecificFilter || hasExactMasterCombination(height, gender, events);
+                const clientStepEvents = isDirectEventSelection
+                  ? events
+                  : isBothAllSelected
+                  ? events.filter((evt) => isDirectEvent(evt))
+                  : hasSpecificFilter
+                  ? hasValidCombo
+                    ? events.filter((evt) =>
+                        isEventCardEnabled(evt, gender, height, effectiveClubForEvent0, events).enabled
+                      )
+                    : []
+                  : events;
+
+                const handleNextStep = () => {
+                  if (enrollStep === 0) {
+                    if (!hasCandidateName) return;
+                    advanceEnrollStep(1);
+                  } else if (enrollStep === 1) {
+                    if (!isStep1ComboValid) return;
+                    setIsDirectEventSelection(false);
+                    advanceEnrollStep(2);
+                  }
+                };
+
+                const handlePrevStep = () => {
+                  if (enrollStep === 2) {
+                    setEnrollStep(1);
+                  } else if (enrollStep === 1) {
+                    setEnrollStep(0);
+                    setTimeout(() => {
+                      const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+                      candNameInput?.focus();
+                    }, 60);
+                  }
+                };
+
+                return (
+                  <div className="space-y-1.5">
+
+                    {/* STEP 0: Moderate Zoom-In Fade ONLY Candidate Name box, label & serial number */}
+                    {enrollStep === 0 && (
+                      <div key="client-step-0" className="animate-zoom-in-fade pt-0.5">
+                        <div className="flex items-center justify-between mb-1">
+                          <label htmlFor="candidate-name" className="block text-xs font-bold text-slate-100">
+                            প্রতিযোগীর নাম (ইংরাজীতে) <span className="text-amber-400">*</span>
+                          </label>
+                          <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2 py-0 rounded-md border border-amber-400/40 leading-tight">
+                            #{candidateToEdit ? candidateToEdit.chestNo : clientProvisionalChestNo}
+                          </span>
+                        </div>
+                        <input
+                          id="candidate-name"
+                          type="text"
+                          required
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              if (name.trim()) {
+                                advanceEnrollStep(1);
+                              }
+                            }
+                          }}
+                          className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
+                        />
+                      </div>
+                    )}
+
+                    {/* STEP 1: Entered Candidate Name above Height & Gender in one line + unbold transparent "Skip to events->" centered */}
+                    {enrollStep === 1 && (
+                      <div key="client-step-1" className="animate-zoom-in-fade space-y-2">
+                        {/* Above line: Entered candidate name (minimized compact height) */}
+                        <div className="flex items-center justify-between gap-2 pb-0.5 border-b border-[#1c4d8d]/70 leading-tight">
+                          <span className="text-xs font-black text-amber-300 uppercase tracking-wide truncate leading-tight">
+                            {name.trim()}
+                          </span>
+                          <span className="text-[10.5px] font-mono font-bold text-amber-400 bg-[#001736] px-1.5 py-0 rounded border border-amber-400/40 shrink-0 leading-tight">
+                            #{candidateToEdit ? candidateToEdit.chestNo : clientProvisionalChestNo}
+                          </span>
+                        </div>
+
+                        {/* Height & Gender combos with intelligent cross-filtering in ONE line */}
+                        <div className="flex flex-nowrap items-center gap-2 sm:gap-4">
+                          {/* Height */}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <label htmlFor="height-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
+                              উচ্চতা
+                            </label>
+                            <div className="relative shrink-0">
+                              <select
+                                id="height-select"
+                                value={height}
+                                onChange={(e) => handleHeightChange(e.target.value)}
+                                className="w-auto max-w-[115px] pl-2.5 pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
+                              >
+                                <option value="">-- Select --</option>
+                                <option value="ALL">
+                                  ALL
+                                </option>
+                                {availableHeights.map((h) => (
+                                  <option key={h} value={h}>
+                                    {h}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
+                                <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
+                                  <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                                </svg>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Gender */}
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <label htmlFor="gender-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
+                              লিঙ্গ
+                            </label>
+                            <div className="relative shrink-0">
+                              <select
+                                id="gender-select"
+                                value={gender}
+                                onChange={(e) => handleGenderChange(e.target.value)}
+                                className="w-auto max-w-[125px] pl-2.5 pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
+                              >
+                                <option value="">-- Select --</option>
+                                <option
+                                  value="ALL"
+                                  disabled={!isGenderOptionEnabledForHeight('ALL', height)}
+                                >
+                                  ALL
+                                </option>
+                                {availableGenders.map((g) => (
+                                  <option
+                                    key={g}
+                                    value={g}
+                                    disabled={!isGenderOptionEnabledForHeight(g, height)}
+                                  >
+                                    {g}
+                                  </option>
+                                ))}
+                              </select>
+                              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
+                                <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
+                                  <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                                </svg>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Unbold transparent centered "Skip to events->" link */}
+                        <div className="w-full flex justify-center pt-0.5">
+                          <button
+                            type="button"
+                            id="btn-skip-to-events"
+                            onClick={() => {
+                              setHeight('');
+                              setGender('');
+                              setSelectedEvents([]);
+                              setKeypadInput('');
+                              setIsDirectEventSelection(true);
+                              advanceEnrollStep(2);
+                            }}
+                            className="bg-transparent hover:bg-transparent px-3 py-0.5 text-xs font-normal text-amber-300 hover:text-amber-200 underline-offset-4 hover:underline tracking-wide transition-colors cursor-pointer"
+                          >
+                            Skip to events-&gt;
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* STEP 2: Scrolled Event Cards Screen based on chosen Height & Gender + Fee row */}
+                    {enrollStep === 2 && (
+                      <div key="client-step-2" className="animate-step-slide-right space-y-2">
+                        {/* Candidate + formatted C/B/G & Height tag (minimized compact height) */}
+                        <div className="flex items-center justify-between gap-2 pb-0.5 border-b border-[#1c4d8d]/70 leading-tight">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="text-[10.5px] font-mono font-bold text-amber-400 bg-[#001736] px-1.5 py-0 rounded border border-amber-400/40 shrink-0 leading-tight">
+                              #{candidateToEdit ? candidateToEdit.chestNo : clientProvisionalChestNo}
+                            </span>
+                            <span className="text-xs font-black text-white uppercase truncate leading-tight">
+                              {name.trim()}
+                            </span>
+                          </div>
+                          <span className="text-[10px] sm:text-[11px] font-bold text-amber-300 bg-[#001736] px-2 py-0 rounded border border-[#194a8a] shrink-0 leading-tight">
+                            {formatClientHeightGenderTag(height, gender)}
+                          </span>
+                        </div>
+
+                        {/* Respective Event Cards */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-bold text-slate-200 leading-snug">
+                              পছন্দের ইভেন্টগুলি ক্লিক করে করে বেছে নিন <span className="text-amber-400">*</span>
+                            </label>
+                            {selectedEvents.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedEvents([]);
+                                  if (isDirectEventSelection) {
+                                    setHeight('');
+                                    setGender('');
+                                  }
+                                }}
+                                className="text-[11px] text-amber-400 hover:underline font-semibold"
+                              >
+                                Clear Selected ({selectedEvents.length})
+                              </button>
+                            )}
+                          </div>
+
+                          {clientStepEvents.length === 0 ? (
+                            <div className="p-3 rounded-xl bg-[#001736] border border-[#194a8a] text-center space-y-2">
+                              <p className="text-xs font-semibold text-amber-300">
+                                Selected Height ({height || 'ALL'}) &amp; Gender ({gender || 'ALL'}) combination has no matching events.
+                              </p>
+                              <div className="flex items-center justify-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEnrollStep(1)}
+                                  className="px-2.5 py-1 rounded-lg bg-[#002c61] hover:bg-[#003a7d] text-white text-[11px] font-bold border border-[#194a8a] cursor-pointer"
+                                >
+                                  &larr; Change Height / Gender
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setHeight('ALL');
+                                    setGender('ALL');
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold cursor-pointer"
+                                >
+                                  Show All Events
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-1.5 overflow-visible max-h-none h-auto">
+                              {clientStepEvents.map((evt) => {
+                                const isSelected = selectedEvents.includes(evt.Evt_No);
+                                const eligibility = isEventCardEnabled(evt, gender, height, effectiveClubForEvent0, events);
+                                const serverDisableReason = getServerEventEnrollmentDisableReason(evt, results, mode);
+                                const isEnabled = eligibility.enabled && !serverDisableReason;
+                                const disabledReason = serverDisableReason || eligibility.reason;
+                                const isEvt0Restricted = Number(evt.Evt_No) === 0 && !isClubAllowedForEvent0(effectiveClubForEvent0);
+
+                                return (
+                                  <div
+                                    key={evt.Evt_No}
+                                    id={`thumb-event-${evt.Evt_No}`}
+                                    data-event-no={evt.Evt_No}
+                                    role="button"
+                                    tabIndex={isEnabled ? 0 : -1}
+                                    aria-disabled={!isEnabled}
+                                    aria-pressed={isSelected}
+                                    title={!isEnabled ? disabledReason : undefined}
+                                    onClick={() => isEnabled && handleToggleEvent(evt)}
+                                    onKeyDown={(e) => {
+                                      if (!isEnabled) return;
+                                      if (e.key === ' ' || e.key === 'Spacebar') {
+                                        e.preventDefault();
+                                        handleToggleEvent(evt);
+                                      } else if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        if (!isSelected) {
+                                          handleToggleEvent(evt);
+                                        }
+                                        const feeSelect = document.getElementById('fee-status-select') as HTMLSelectElement | null;
+                                        feeSelect?.focus();
+                                      }
+                                    }}
+                                    className={`rounded-lg p-1.5 sm:p-2 transition-all select-none flex flex-col justify-between border min-h-[48px] sm:min-h-[52px] focus:outline-hidden focus:ring-2 focus:ring-amber-400 focus:ring-offset-1 focus:ring-offset-[#002047] ${
+                                      isSelected
+                                        ? 'bg-amber-950/60 border-amber-400 ring-2 ring-amber-400/70 shadow-md cursor-pointer'
+                                        : isEnabled
+                                        ? 'bg-[#001736] border-[#133d73] hover:border-[#245ea8] hover:bg-[#002a5c] cursor-pointer'
+                                        : 'bg-[#00122b] border-[#0a2345] opacity-30 cursor-not-allowed pointer-events-none'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1 overflow-hidden">
+                                      <span className="text-amber-400 font-extrabold font-mono text-[11px] shrink-0">
+                                        #{evt.Evt_No}
+                                      </span>
+                                      <span className="text-white font-bold text-[11px] uppercase tracking-tight truncate">
+                                        {evt.Evt_Name}
+                                      </span>
+                                      {isEvt0Restricted && (
+                                        <span className="text-[8px] sm:text-[9px] font-black uppercase px-1 py-0.2 rounded-md bg-rose-500/20 text-rose-300 border border-rose-500/40 tracking-wider font-mono shrink-0 ml-auto" title="Restricted to Sasthitala Agrani / Agrani / SA / Sasthitala">
+                                          SA ONLY
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center justify-between text-[10px] font-semibold mt-0.5 pt-0.5 border-t border-[#10386b]">
+                                      <span className="text-slate-300 font-mono truncate">
+                                        {getEventShorthand(evt)}
+                                      </span>
+                                      <span className="text-amber-400 font-mono font-bold shrink-0">
+                                        {settings.currencySymbol || '₹'}{Number(evt.Fees ?? 0).toFixed(0)}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Fee Status, Fee & Reset */}
+                        <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2.5 pt-0.5">
+                          <div className="flex items-center gap-1 shrink-0">
+                            <label htmlFor="fee-status-select" className="text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0">
+                              Fee Status
+                            </label>
+                            <div className="relative shrink-0">
+                              <select
+                                id="fee-status-select"
+                                value={feeStatus}
+                                onChange={(e) => setFeeStatus(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSubmit(e);
+                                  }
+                                }}
+                                className="w-auto pl-2 pr-5 sm:pl-2.5 sm:pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-bold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
+                              >
+                                <option value="Due">Due</option>
+                                <option value="Paid">Paid</option>
+                              </select>
+                              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
+                                <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" viewBox="0 0 20 20">
+                                  <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+                                </svg>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 flex-1 min-w-0 sm:flex-initial">
+                            <label className="text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0">
+                              Fee
+                            </label>
+                            <div className="w-full sm:w-auto min-w-[54px] px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-[#194a8a] text-amber-400 font-mono font-bold text-xs sm:text-sm flex items-center justify-center shadow-inner whitespace-nowrap">
+                              <span>{settings.currencySymbol || '₹'}{totalFees.toFixed(2)}</span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            id="btn-reset-form-client"
+                            onClick={resetForm}
+                            aria-label="Reset form"
+                            className="shrink-0 rounded-xl bg-[#002c61] hover:bg-[#003a7d] active:scale-95 text-slate-100 border border-[#194a8a] flex items-center justify-center transition-all cursor-pointer shadow-inner px-2.5 sm:px-3 py-1.5 sm:py-2 gap-1 text-xs sm:text-sm font-semibold"
+                            title="Reset fields (Client club name is preserved)"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <span>Reset</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Left & Right small arrow scrolling navigation bar at bottom of scrolling section */}
+                    <div className="-mx-3 sm:-mx-4 px-3 sm:px-4 py-0.5 bg-sky-100 border-t border-sky-300 flex items-center justify-between gap-2 leading-none">
+                      <button
+                        type="button"
+                        id="btn-enroll-step-prev"
+                        disabled={enrollStep === 0}
+                        onClick={handlePrevStep}
+                        aria-label="Previous step"
+                        title="Previous"
+                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d356b] hover:bg-[#08264d] text-amber-400 border border-[#194a8a] active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shrink-0"
+                      >
+                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                      </button>
+
+                      <div className="flex items-center gap-1.5" aria-hidden="true">
+                        {[0, 1, 2].map((stepIdx) => (
+                          <span
+                            key={stepIdx}
+                            className={`h-1.5 rounded-full transition-all ${
+                              enrollStep === stepIdx
+                                ? 'w-5 bg-[#0d356b]'
+                                : enrollStep > stepIdx
+                                ? 'w-1.5 bg-sky-600'
+                                : 'w-1.5 bg-sky-300'
+                            }`}
+                          />
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        id="btn-enroll-step-next"
+                        disabled={isRightArrowDisabled}
+                        onClick={handleNextStep}
+                        aria-label="Next step"
+                        title={
+                          enrollStep === 0 && !hasCandidateName
+                            ? 'Enter candidate name first'
+                            : enrollStep === 1 && !isStep1ComboValid
+                            ? 'Select valid height and gender first'
+                            : enrollStep === 2
+                            ? 'Last step'
+                            : 'Next'
+                        }
+                        className={`w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d356b] hover:bg-[#08264d] text-amber-400 border border-[#194a8a] active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shrink-0 ${
+                          isRightArrowBlinking ? 'animate-arrow-ready-blink ring-2 ring-amber-400/70' : ''
+                        }`}
+                      >
+                        <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 md:gap-4 lg:gap-5 items-stretch">
 
               {/* ========================================================================= */}
@@ -1795,17 +2400,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label htmlFor="candidate-name" className="block text-xs font-bold text-slate-100">
-                      {mode === 'client' ? 'প্রতিযোগীর নাম (ইংরাজীতে)' : 'Candidate Name'} <span className="text-amber-400">*</span>
+                      Candidate Name <span className="text-amber-400">*</span>
                     </label>
-                    {mode === 'server' ? (
-                      <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2 py-0.5 rounded-lg border border-amber-400/40">
-                        Chest No. #{candidateToEdit ? candidateToEdit.chestNo : suggestedChestNo}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2.5 py-0.5 rounded-lg border border-amber-400/40">
-                        #{clientProvisionalChestNo}
-                      </span>
-                    )}
+                    <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2 py-0.5 rounded-lg border border-amber-400/40">
+                      Chest No. #{candidateToEdit ? candidateToEdit.chestNo : suggestedChestNo}
+                    </span>
                   </div>
                   <input
                     id="candidate-name"
@@ -1816,31 +2415,17 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        if (mode === 'server') {
-                          const clubInput = document.getElementById('candidate-club-input') as HTMLInputElement | null;
-                          clubInput?.focus();
-                          clubInput?.select();
-                        } else {
-                          // Client mode: focus moves to event card after pressing enter on candidate name
-                          const selectedCard = document.querySelector<HTMLElement>('[id^="thumb-event-"][aria-pressed="true"]');
-                          const firstCard = selectedCard || document.querySelector<HTMLElement>('[id^="thumb-event-"]:not([aria-disabled="true"])');
-                          if (firstCard) {
-                            firstCard.focus();
-                            firstCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-                          } else {
-                            const feeSelect = document.getElementById('fee-status-select') as HTMLSelectElement | null;
-                            feeSelect?.focus();
-                          }
-                        }
+                        const clubInput = document.getElementById('candidate-club-input') as HTMLInputElement | null;
+                        clubInput?.focus();
+                        clubInput?.select();
                       }
                     }}
                     className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
                   />
                 </div>
 
-                {/* FIELD 2: Club Name (kept together with candidate name - Only for Server mode, removed for Client mode) */}
-                {mode === 'server' && (
-                  <div>
+                {/* FIELD 2: Club Name */}
+                <div>
                     <div className="flex items-center justify-between mb-1">
                       <label htmlFor="candidate-club-input" className="block text-xs font-bold text-slate-100">
                         Club Name <span className="text-slate-300/80 font-normal text-[11px]">(Leave blank for "SELF")</span>
@@ -1873,62 +2458,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       ))}
                     </datalist>
                   </div>
-                )}
 
-                {/* FIELD 3 & 4: Height & Gender (kept together with name and club) */}
-                {mode === 'client' ? (
-                  <div className="flex flex-nowrap items-center gap-2 sm:gap-3">
-                    {/* Height */}
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <label htmlFor="height-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
-                        উচ্চতা
-                      </label>
-                      <div className="relative shrink-0">
-                        <select
-                          id="height-select"
-                          value={height}
-                          onChange={(e) => handleHeightChange(e.target.value)}
-                          className="w-auto max-w-[115px] pl-2.5 pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
-                        >
-                          <option value="">ALL (Auto)</option>
-                          {availableHeights.map(h => (
-                            <option key={h} value={h}>{h}</option>
-                          ))}
-                        </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
-                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
-                            <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
-                          </svg>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Gender */}
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <label htmlFor="gender-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
-                        লিঙ্গ
-                      </label>
-                      <div className="relative shrink-0">
-                        <select
-                          id="gender-select"
-                          value={gender}
-                          onChange={(e) => handleGenderChange(e.target.value)}
-                          className="w-auto max-w-[125px] pl-2.5 pr-6 py-1.5 sm:py-2 rounded-xl bg-[#001736] border border-amber-400/80 text-white text-xs sm:text-sm font-semibold focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all cursor-pointer appearance-none shadow-inner"
-                        >
-                          <option value="">ALL (Auto)</option>
-                          {availableGenders.map(g => (
-                            <option key={g} value={g}>{g}</option>
-                          ))}
-                        </select>
-                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
-                          <svg className="w-3.5 h-3.5 fill-current" viewBox="0 0 20 20">
-                            <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
-                          </svg>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
+                {/* FIELD 3 & 4: Height & Gender */}
                   <div className="grid grid-cols-2 gap-2.5">
                     {/* Height */}
                     <div>
@@ -1980,10 +2511,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       </div>
                     </div>
                   </div>
-                )}
 
-                {/* DESKTOP & TAB PLACEMENT (Server mode only; client mode places action buttons outside collapsible area) */}
-                {mode !== 'client' && (
+                {/* DESKTOP & TAB PLACEMENT */}
                 <div className="hidden md:flex flex-col flex-1 justify-between pt-1">
                   <div className="space-y-2.5">
                     {/* Summary Strip & Reset Button */}
@@ -2075,7 +2604,6 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   <LastTwoEntriesDisplay candidates={candidates} events={events} onEditCandidate={onEditCandidate} />
                 </div>
               </div>
-                )}
 
               </div>
 
@@ -2125,7 +2653,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-xs font-bold text-slate-200 leading-snug">
-                      {mode === 'client' ? 'পছন্দের ইভেন্টগুলি ক্লিক করে করে বেছে নিন' : 'Select Events'} <span className="text-amber-400">*</span>
+                      Select Events <span className="text-amber-400">*</span>
                     </label>
                     {selectedEvents.length > 0 && (
                       <button
@@ -2142,14 +2670,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                     )}
                   </div>
 
-                  {/* Event Thumbnails Grid: fully expanded for mobile app mode without scroll bar */}
-                  <div
-                    className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-1.5 no-scrollbar ${
-                      mode === 'client'
-                        ? 'overflow-visible max-h-none h-auto'
-                        : 'max-lg:overflow-visible max-lg:max-h-none lg:max-h-[250px] lg:overflow-y-auto pr-0.5'
-                    }`}
-                  >
+                  {/* Event Thumbnails Grid */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-1.5 no-scrollbar max-lg:overflow-visible max-lg:max-h-none lg:max-h-[250px] lg:overflow-y-auto pr-0.5">
                     {events.map((evt) => {
                       const isSelected = selectedEvents.includes(evt.Evt_No);
                       const eligibility = isEventCardEnabled(evt, gender, height, effectiveClubForEvent0, events);
@@ -2263,7 +2785,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                       >
                         <option value="Due">Due</option>
                         <option value="Paid">Paid</option>
-                        {mode !== 'client' && <option value="Free">Free</option>}
+                        <option value="Free">Free</option>
                       </select>
                       <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
                         <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" viewBox="0 0 20 20">
@@ -2284,23 +2806,17 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
                   <button
                     type="button"
-                    id={mode === 'client' ? 'btn-reset-form-client' : 'btn-reset-form'}
+                    id="btn-reset-form"
                     onClick={resetForm}
                     aria-label="Reset form"
-                    className={`shrink-0 rounded-xl bg-[#002c61] hover:bg-[#003a7d] active:scale-95 text-slate-100 border border-[#194a8a] flex items-center justify-center transition-all cursor-pointer shadow-inner ${
-                      mode === 'server'
-                        ? 'w-8 h-8 sm:w-9 sm:h-9'
-                        : 'px-2.5 sm:px-3 py-1.5 sm:py-2 gap-1 text-xs sm:text-sm font-semibold'
-                    }`}
-                    title={mode === 'server' ? 'Reset fields' : 'Reset fields (Client club name is preserved)'}
+                    className="shrink-0 rounded-xl bg-[#002c61] hover:bg-[#003a7d] active:scale-95 text-slate-100 border border-[#194a8a] flex items-center justify-center transition-all cursor-pointer shadow-inner w-8 h-8 sm:w-9 sm:h-9"
+                    title="Reset fields"
                   >
-                    <RotateCcw className={`${mode === 'server' ? 'w-4 h-4' : 'w-3.5 h-3.5'} text-amber-400 shrink-0`} />
-                    {mode !== 'server' && <span>Reset</span>}
+                    <RotateCcw className="w-4 h-4 text-amber-400 shrink-0" />
                   </button>
                 </div>
 
-                {/* MOBILE PLACEMENT (Server mode only; client mode places action buttons outside collapsible area) */}
-                {mode !== 'client' && (
+                {/* MOBILE PLACEMENT */}
                 <div className="block md:hidden pt-2 space-y-2.5">
                   {/* Summary Strip */}
                   <div className="relative">
@@ -2390,14 +2906,14 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                     <LastTwoEntriesDisplay candidates={candidates} events={events} onEditCandidate={onEditCandidate} />
                   </div>
                 </div>
-                )}
 
               </div>
 
             </div>
+            )}
 
             {/* Bottom scroll anchor */}
-            <div ref={bottomScrollAnchorRef} className="h-1" />
+            <div ref={bottomScrollAnchorRef} className={mode === 'client' ? 'h-0' : 'h-1'} />
           </form>
 
         </div>
@@ -2462,11 +2978,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
             <button
               type="button"
               id="btn-view-edit-list"
-              disabled={settings?.clientResponseEnabled === false}
+              disabled={(settings?.clientResponseEnabled === false) || (mode === 'client' && candidates.length === 0)}
               onClick={() => onNavigateToCandidates()}
-              className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 active:translate-y-[1px] text-white font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
-                settings?.clientResponseEnabled === false
-                  ? 'opacity-40 cursor-not-allowed bg-slate-800'
+              className={`col-span-4 py-2.5 px-2 rounded-xl active:scale-98 active:translate-y-[1px] disabled:opacity-40 disabled:pointer-events-none text-white font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
+                settings?.clientResponseEnabled === false || (mode === 'client' && candidates.length === 0)
+                  ? 'opacity-40 cursor-not-allowed bg-[#881337]'
                   : 'bg-[#881337] hover:bg-[#9f1239] hover:shadow-[0_5px_11px_rgba(15,23,42,0.34)] cursor-pointer'
               }`}
             >

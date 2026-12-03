@@ -381,3 +381,79 @@ img[alt*="Logo" i] {
   animation: enroll-ready-blink 1s ease-in-out infinite;
 }
 
+@keyframes club-reload-blink-thrice {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.12;
+  }
+}
+
+.animate-club-reload-blink-thrice {
+  animation: club-reload-blink-thrice 0.62s ease-in-out 3;
+}
+
+@keyframes enroll-row-blink-twice {
+  0%, 100% {
+    opacity: 1;
+    filter: brightness(1);
+  }
+  50% {
+    opacity: 0.22;
+    filter: brightness(1.12);
+  }
+}
+
+.animate-enroll-row-blink-twice {
+  animation: enroll-row-blink-twice 0.55s ease-in-out 2;
+}
+
+@keyframes zoom-in-fade {
+  0% {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-zoom-in-fade {
+  transform-origin: center center;
+  animation: zoom-in-fade 0.95s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes arrow-ready-blink {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.72);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(1.1);
+    box-shadow: 0 0 0 4px rgba(250, 204, 21, 0);
+  }
+}
+
+.animate-arrow-ready-blink {
+  animation: arrow-ready-blink 0.9s ease-in-out infinite;
+}
+
+@keyframes step-slide-from-right {
+  0% {
+    opacity: 0;
+    transform: scale(0.95) translateX(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateX(0);
+  }
+}
+
+.animate-step-slide-right {
+  animation: step-slide-from-right 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
