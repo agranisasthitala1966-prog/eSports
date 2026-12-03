@@ -933,10 +933,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
   // Save client club name to localStorage & sessionStorage on change
   const handleClientClubChange = (val: string) => {
-    const uppercaseVal = val.toUpperCase();
-    setClientClubName(uppercaseVal);
+    const sanitized = val.replace(/[^A-Za-z ]/g, '').toUpperCase();
+    setClientClubName(sanitized);
     try {
-      const trimmed = uppercaseVal.trim();
+      const trimmed = sanitized.trim();
       if (trimmed) {
         localStorage.setItem('esports_client_club_name', trimmed);
         sessionStorage.setItem('esports_client_club_name', trimmed);
@@ -2024,7 +2024,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                           type="text"
                           required
                           value={name}
-                          onChange={(e) => setName(e.target.value)}
+                          onChange={(e) => setName(e.target.value.replace(/[^A-Za-z ]/g, ''))}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
@@ -2051,8 +2051,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                           </span>
                         </div>
 
-                        {/* Height & Gender combos with intelligent cross-filtering in ONE line */}
-                        <div className="flex flex-nowrap items-center gap-2 sm:gap-4">
+                        {/* Height & Gender combos centered with intelligent cross-filtering in ONE line */}
+                        <div className="flex flex-nowrap items-center justify-center gap-2 sm:gap-4">
                           {/* Height */}
                           <div className="flex items-center gap-1.5 min-w-0">
                             <label htmlFor="height-select" className="text-xs font-bold text-slate-100 whitespace-nowrap shrink-0">
@@ -2169,6 +2169,9 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                             {selectedEvents.length > 0 && (
                               <button
                                 type="button"
+                                id="btn-clear-selected-events-client"
+                                aria-label="Clear selected events"
+                                title="Clear selected events"
                                 onClick={() => {
                                   setSelectedEvents([]);
                                   if (isDirectEventSelection) {
@@ -2176,9 +2179,9 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                                     setGender('');
                                   }
                                 }}
-                                className="text-[11px] text-amber-400 hover:underline font-semibold"
+                                className="px-1 py-0.5 bg-transparent hover:bg-transparent border-0 text-xs text-amber-400 hover:text-amber-300 font-normal leading-none cursor-pointer transition-colors"
                               >
-                                Clear Selected ({selectedEvents.length})
+                                X
                               </button>
                             )}
                           </div>
@@ -2228,7 +2231,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                                     aria-disabled={!isEnabled}
                                     aria-pressed={isSelected}
                                     title={!isEnabled ? disabledReason : undefined}
-                                    onClick={() => isEnabled && handleToggleEvent(evt)}
+                                    onClick={(e) => {
+                                      if (!isEnabled) return;
+                                      e.currentTarget.blur();
+                                      handleToggleEvent(evt);
+                                    }}
                                     onKeyDown={(e) => {
                                       if (!isEnabled) return;
                                       if (e.key === ' ' || e.key === 'Spacebar') {
@@ -2243,12 +2250,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                                         feeSelect?.focus();
                                       }
                                     }}
-                                    className={`rounded-lg p-1.5 sm:p-2 transition-all select-none flex flex-col justify-between border min-h-[48px] sm:min-h-[52px] focus:outline-hidden focus:ring-2 focus:ring-amber-400 focus:ring-offset-1 focus:ring-offset-[#002047] ${
+                                    className={`rounded-lg p-1.5 sm:p-2 transition-all select-none flex flex-col justify-between min-h-[48px] sm:min-h-[52px] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#002047] ${
                                       isSelected
-                                        ? 'bg-amber-950/60 border-amber-400 ring-2 ring-amber-400/70 shadow-md cursor-pointer'
+                                        ? 'bg-amber-950/65 border-2 border-amber-400 shadow-md cursor-pointer'
                                         : isEnabled
-                                        ? 'bg-[#001736] border-[#133d73] hover:border-[#245ea8] hover:bg-[#002a5c] cursor-pointer'
-                                        : 'bg-[#00122b] border-[#0a2345] opacity-30 cursor-not-allowed pointer-events-none'
+                                        ? 'bg-[#001736] border border-[#133d73] hover:border-[#245ea8] hover:bg-[#002a5c] cursor-pointer'
+                                        : 'bg-[#00122b] border border-[#0a2345] opacity-30 cursor-not-allowed pointer-events-none'
                                     }`}
                                   >
                                     <div className="flex items-center gap-1 overflow-hidden">
@@ -2275,6 +2282,14 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                                   </div>
                                 );
                               })}
+                            </div>
+                          )}
+                          {selectedEvents.length > 0 && (
+                            <div
+                              id="client-selected-events-summary"
+                              className="pt-0.5 text-xs font-normal text-amber-200 leading-snug"
+                            >
+                              Selected Events: {selectedEvents.join(', ')}
                             </div>
                           )}
                         </div>
@@ -2335,17 +2350,20 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
                     {/* Left & Right small arrow scrolling navigation bar at bottom of scrolling section */}
                     <div className="-mx-3 sm:-mx-4 px-3 sm:px-4 py-0.5 bg-sky-100 border-t border-sky-300 flex items-center justify-between gap-2 leading-none">
-                      <button
-                        type="button"
-                        id="btn-enroll-step-prev"
-                        disabled={enrollStep === 0}
-                        onClick={handlePrevStep}
-                        aria-label="Previous step"
-                        title="Previous"
-                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d356b] hover:bg-[#08264d] text-amber-400 border border-[#194a8a] active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shrink-0"
-                      >
-                        <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
-                      </button>
+                      {enrollStep > 0 ? (
+                        <button
+                          type="button"
+                          id="btn-enroll-step-prev"
+                          onClick={handlePrevStep}
+                          aria-label="Previous step"
+                          title="Previous"
+                          className="w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d356b] hover:bg-[#08264d] text-amber-400 border border-[#194a8a] active:scale-95 transition-all cursor-pointer shrink-0"
+                        >
+                          <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
+                        </button>
+                      ) : (
+                        <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                      )}
 
                       <div className="flex items-center gap-1.5" aria-hidden="true">
                         {[0, 1, 2].map((stepIdx) => (
@@ -2362,27 +2380,29 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                         ))}
                       </div>
 
-                      <button
-                        type="button"
-                        id="btn-enroll-step-next"
-                        disabled={isRightArrowDisabled}
-                        onClick={handleNextStep}
-                        aria-label="Next step"
-                        title={
-                          enrollStep === 0 && !hasCandidateName
-                            ? 'Enter candidate name first'
-                            : enrollStep === 1 && !isStep1ComboValid
-                            ? 'Select valid height and gender first'
-                            : enrollStep === 2
-                            ? 'Last step'
-                            : 'Next'
-                        }
-                        className={`w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d356b] hover:bg-[#08264d] text-amber-400 border border-[#194a8a] active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shrink-0 ${
-                          isRightArrowBlinking ? 'animate-arrow-ready-blink ring-2 ring-amber-400/70' : ''
-                        }`}
-                      >
-                        <ChevronRight className="w-4 h-4 stroke-[2.5]" />
-                      </button>
+                      {enrollStep < 2 ? (
+                        <button
+                          type="button"
+                          id="btn-enroll-step-next"
+                          disabled={isRightArrowDisabled}
+                          onClick={handleNextStep}
+                          aria-label="Next step"
+                          title={
+                            enrollStep === 0 && !hasCandidateName
+                              ? 'Enter candidate name first'
+                              : enrollStep === 1 && !isStep1ComboValid
+                              ? 'Select valid height and gender first'
+                              : 'Next'
+                          }
+                          className={`w-7 h-7 flex items-center justify-center rounded-lg bg-[#0d356b] hover:bg-[#08264d] text-amber-400 border border-[#194a8a] active:scale-95 disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shrink-0 ${
+                            isRightArrowBlinking ? 'animate-arrow-ready-blink ring-2 ring-amber-400/70' : ''
+                          }`}
+                        >
+                          <ChevronRight className="w-4 h-4 stroke-[2.5]" />
+                        </button>
+                      ) : (
+                        <div className="w-7 h-7 shrink-0" aria-hidden="true" />
+                      )}
                     </div>
                   </div>
                 );
@@ -3002,7 +3022,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                 settings?.clientResponseEnabled === false
                   ? 'opacity-40 cursor-not-allowed bg-slate-700 text-slate-400'
                   : !isSubmitting && selectedEvents.length > 0 && name.trim()
-                  ? 'bg-[#facc15] hover:bg-[#eab308] animate-enroll-blink cursor-pointer'
+                  ? 'relative z-10 bg-[#facc15] hover:bg-[#eab308] animate-enroll-blink cursor-pointer'
                   : 'bg-[#facc15]'
               }`}
             >
