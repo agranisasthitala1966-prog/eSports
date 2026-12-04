@@ -36,6 +36,7 @@ import {
   ChevronRight,
   Plus,
   WifiOff,
+  Pointer,
 } from 'lucide-react';
 import { EventHeat, EventResult } from '../types';
 import {
@@ -45,6 +46,7 @@ import {
   isEventRankingCompleted,
 } from '../utils/qualificationRules';
 import { isExcludedClubForRanking } from '../utils/clubRankingFilter';
+import { ClientEnrollOrganogram } from './ClientEnrollOrganogram';
 
 interface CandidateEnrollProps {
   events: SportEvent[];
@@ -437,6 +439,65 @@ const LastTwoEntriesDisplay: React.FC<LastTwoEntriesDisplayProps> = ({
 
 let hasCompletedReloadClubBlink = false;
 
+const getEditDistance = (a: string, b: string): number => {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      if (a[i - 1] === b[j - 1]) {
+        dp[j] = prev;
+      } else {
+        dp[j] = 1 + Math.min(prev, dp[j], dp[j - 1]);
+      }
+      prev = temp;
+    }
+  }
+  return dp[n];
+};
+
+const isFreeClubAliasOrSasthitalaAgrani = (raw: string): boolean => {
+  const collapsed = raw.replace(/[^A-Za-z ]/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
+  if (!collapsed) return false;
+  if (
+    collapsed === 'SA' ||
+    collapsed === 'AGRANI' ||
+    collapsed === 'SASTHITALA' ||
+    collapsed === 'SASTITALA' ||
+    collapsed === 'SASTHITALA AGRANI' ||
+    collapsed === 'SASTITALA AGRANI' ||
+    collapsed === 'AGRANI SASTHITALA'
+  ) {
+    return true;
+  }
+
+  const words = collapsed.split(' ');
+  if (words.length === 1) {
+    if (collapsed.length >= 5 && getEditDistance(collapsed, 'AGRANI') <= 1) return true;
+    if (collapsed.length >= 8 && getEditDistance(collapsed, 'SASTHITALA') <= 2) return true;
+    return false;
+  }
+
+  if (words.length === 2) {
+    if (getEditDistance(collapsed, 'SASTHITALA AGRANI') <= 3) return true;
+    if (getEditDistance(words[0], 'SASTHITALA') <= 2 && getEditDistance(words[1], 'AGRANI') <= 1) return true;
+    if (getEditDistance(words[0], 'AGRANI') <= 1 && getEditDistance(words[1], 'SASTHITALA') <= 2) return true;
+  }
+
+  return false;
+};
+
+const normalizeSpecialClientClubName = (raw: string): string => {
+  const cleaned = raw.replace(/[^A-Za-z ]/g, '').toUpperCase();
+  if (isFreeClubAliasOrSasthitalaAgrani(cleaned)) {
+    return 'SASTHITALA AGRANI';
+  }
+  return cleaned;
+};
+
 export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   events,
   clubs,
@@ -464,11 +525,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   // Client's Club Name: persisted in localStorage so mobile install & QR reopen remember it
   const [clientClubName, setClientClubName] = useState<string>(() => {
     try {
-      const saved = (
+      const savedRaw = (
         localStorage.getItem('esports_client_club_name') ||
         sessionStorage.getItem('esports_client_club_name') ||
         ''
       ).trim().toUpperCase();
+      const saved = savedRaw ? normalizeSpecialClientClubName(savedRaw).trim() : '';
       if (saved) {
         localStorage.setItem('esports_client_club_name', saved);
         sessionStorage.setItem('esports_client_club_name', saved);
@@ -478,6 +540,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       return '';
     }
   });
+  const clientClubNameRef = useRef<string>(clientClubName);
+  clientClubNameRef.current = clientClubName;
 
   const getClubMobileValidationError = (mobile: string): string | null => {
     const trimmed = mobile.trim();
@@ -579,13 +643,21 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   const [blinkEnrollRowTwice, setBlinkEnrollRowTwice] = useState<boolean>(false);
   const [enrollStep, setEnrollStep] = useState<0 | 1 | 2>(0);
   const [isDirectEventSelection, setIsDirectEventSelection] = useState<boolean>(false);
+  const [step2ReturnStep, setStep2ReturnStep] = useState<0 | 1>(1);
 
   const enrollStepRef = useRef(enrollStep);
   enrollStepRef.current = enrollStep;
+  const step2ReturnStepRef = useRef<0 | 1>(step2ReturnStep);
+  step2ReturnStepRef.current = step2ReturnStep;
   const isEnrollExpandedRef = useRef(isEnrollSectionExpanded);
   isEnrollExpandedRef.current = isEnrollSectionExpanded;
 
-  const advanceEnrollStep = (nextStep: 1 | 2) => {
+  const advanceEnrollStep = (nextStep: 1 | 2, fromStep?: 0 | 1) => {
+    if (nextStep === 2) {
+      const origin: 0 | 1 = fromStep ?? (enrollStepRef.current === 0 ? 0 : 1);
+      step2ReturnStepRef.current = origin;
+      setStep2ReturnStep(origin);
+    }
     setEnrollStep(nextStep);
     if (typeof window !== 'undefined') {
       try {
@@ -656,6 +728,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       window.clearTimeout(postClubMinimizeTimerRef.current);
       postClubMinimizeTimerRef.current = null;
     }
+    commitNormalizedClientClubName();
     if (!validateClientClubMobileForLeave(mobileOverride)) {
       return;
     }
@@ -740,7 +813,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   const [clubName, setClubName] = useState('');
   const [height, setHeight] = useState('');
   const [gender, setGender] = useState('');
-  const [feeStatus, setFeeStatus] = useState<string>('Due');
+  const [feeStatus, setFeeStatus] = useState<string>(() => {
+    if (mode === 'client' && isFreeClubAliasOrSasthitalaAgrani(clientClubName)) {
+      return 'Free';
+    }
+    return 'Due';
+  });
   const [selectedEvents, setSelectedEvents] = useState<number[]>([]);
   const [keypadInput, setKeypadInput] = useState('');
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -778,31 +856,24 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     return Array.from(clubSet).sort();
   }, [clubs, candidates]);
 
-  // Client provisional chest number (strictly unique, non-duplicating record number for client mode)
+  // Client provisional serial number (next/upcoming running serial number for this local device across all clubs)
   const clientProvisionalChestNo = useMemo(() => {
     if (candidateToEdit) {
       return candidateToEdit.localRecordNo || candidateToEdit.chestNo || 1;
     }
-    const effectiveClub = (clientClubName.trim() || 'SELF').toUpperCase();
-    const pool = (candidates || []).filter(c => {
-      if (mode === 'client') {
-        return (c.club || 'SELF').trim().toUpperCase() === effectiveClub;
-      }
-      return true;
-    });
-    const used = new Set<number>();
-    pool.forEach(c => {
+    let maxSerial = 0;
+    (candidates || []).forEach(c => {
       const rec = Number(c.localRecordNo);
-      if (rec && rec > 0) used.add(rec);
+      if (rec && rec > 0 && rec > maxSerial) {
+        maxSerial = rec;
+      }
       const ch = Number(c.chestNo);
-      if (ch && ch > 0 && ch < 100) used.add(ch);
+      if (ch && ch > 0 && ch < 100 && ch > maxSerial) {
+        maxSerial = ch;
+      }
     });
-    let nextNo = 1;
-    while (used.has(nextNo)) {
-      nextNo++;
-    }
-    return nextNo;
-  }, [candidates, clientClubName, candidateToEdit, mode]);
+    return maxSerial > 0 ? maxSerial + 1 : 1;
+  }, [candidates, candidateToEdit]);
 
   // Auto-dismiss popup message after 3.5 seconds
   useEffect(() => {
@@ -832,7 +903,14 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
         return false;
       }
       if (enrollStepRef.current === 2) {
-        setEnrollStep(1);
+        const returnStep = step2ReturnStepRef.current;
+        setEnrollStep(returnStep);
+        if (returnStep === 0) {
+          setTimeout(() => {
+            const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+            candNameInput?.focus();
+          }, 60);
+        }
         return true;
       }
       if (enrollStepRef.current === 1) {
@@ -932,11 +1010,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
   }, [activePieModalKey]);
 
   // Save client club name to localStorage & sessionStorage on change
-  const handleClientClubChange = (val: string) => {
-    const sanitized = val.replace(/[^A-Za-z ]/g, '').toUpperCase();
-    setClientClubName(sanitized);
+  const persistClientClubAndSyncFee = (nextClub: string) => {
+    clientClubNameRef.current = nextClub;
+    setClientClubName(nextClub);
     try {
-      const trimmed = sanitized.trim();
+      const trimmed = nextClub.trim();
       if (trimmed) {
         localStorage.setItem('esports_client_club_name', trimmed);
         sessionStorage.setItem('esports_client_club_name', trimmed);
@@ -947,6 +1025,34 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     } catch {
       // ignore
     }
+
+    if (mode === 'client') {
+      if (nextClub.trim().toUpperCase() === 'SASTHITALA AGRANI') {
+        setFeeStatus('Free');
+      } else {
+        setFeeStatus((prev) => (prev === 'Free' ? 'Due' : prev));
+      }
+    }
+  };
+
+  const commitNormalizedClientClubName = (): string => {
+    const current = clientClubNameRef.current;
+    const normalized = normalizeSpecialClientClubName(current);
+    const trimmedNormalized = normalized !== current ? normalized.trim() : normalized;
+    if (trimmedNormalized !== current) {
+      persistClientClubAndSyncFee(trimmedNormalized);
+      return trimmedNormalized;
+    }
+    if (mode === 'client' && current.trim().toUpperCase() === 'SASTHITALA AGRANI') {
+      setFeeStatus('Free');
+    }
+    return current;
+  };
+
+  const handleClientClubChange = (val: string) => {
+    // Allow uninterrupted typing (letters and spaces only); misspelled/alias conversion runs only when lost focus
+    const sanitized = val.replace(/[^A-Za-z ]/g, '').toUpperCase();
+    persistClientClubAndSyncFee(sanitized);
   };
 
   // Available Heights from events
@@ -973,8 +1079,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       setName(candidateToEdit.name || '');
       setClubName(candidateToEdit.club || '');
       if (candidateToEdit.club) {
-        const upperClub = candidateToEdit.club.trim().toUpperCase();
+        const rawUpperClub = candidateToEdit.club.trim().toUpperCase();
+        const upperClub = mode === 'client' ? normalizeSpecialClientClubName(rawUpperClub).trim() : rawUpperClub;
         if (upperClub && upperClub !== 'SELF') {
+          clientClubNameRef.current = upperClub;
           setClientClubName(upperClub);
           try {
             localStorage.setItem('esports_client_club_name', upperClub);
@@ -993,9 +1101,12 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       
       // Normalize feeStatus
       const rawStatus = candidateToEdit.feeStatus || 'Paid';
+      const editClubForFree = mode === 'client'
+        ? isFreeClubAliasOrSasthitalaAgrani(candidateToEdit.club || clientClubNameRef.current)
+        : true;
       if (rawStatus.startsWith('Paid')) setFeeStatus('Paid');
       else if (rawStatus.startsWith('Unpaid') || rawStatus.startsWith('Due')) setFeeStatus('Due');
-      else if (mode !== 'client' && (rawStatus.startsWith('Exempted') || rawStatus.startsWith('Free'))) setFeeStatus('Free');
+      else if ((rawStatus.startsWith('Exempted') || rawStatus.startsWith('Free')) && editClubForFree) setFeeStatus('Free');
       else if (mode === 'client' && (rawStatus.startsWith('Exempted') || rawStatus.startsWith('Free'))) setFeeStatus('Due');
       else setFeeStatus(rawStatus);
 
@@ -1291,7 +1402,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
     // Client's club name does NOT reset
     setHeight('');
     setGender('');
-    setFeeStatus('Due');
+    setFeeStatus(mode === 'client' && isFreeClubAliasOrSasthitalaAgrani(clientClubNameRef.current) ? 'Free' : 'Due');
     setSelectedEvents([]);
     setKeypadInput('');
     setEnrollStep(0);
@@ -1349,9 +1460,10 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       const assignedRecordNo = mode === 'client'
         ? (candidateToEdit ? (candidateToEdit.localRecordNo || candidateToEdit.chestNo || clientProvisionalChestNo) : clientProvisionalChestNo)
         : undefined;
+      const committedClientClub = mode === 'client' ? commitNormalizedClientClubName() : clientClubName;
       const targetClub = mode === 'server'
         ? (clubName.trim().toUpperCase() || 'SELF')
-        : (clientClubName.trim().toUpperCase() || 'SELF');
+        : (committedClientClub.trim().toUpperCase() || 'SELF');
 
       if (selectedEvents.includes(0) && !isClubAllowedForEvent0(targetClub)) {
         setFeedbackMsg({
@@ -1395,10 +1507,11 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
       }
       setHeight('');
       setGender('');
-      setFeeStatus('Due');
+      setFeeStatus(mode === 'client' && isFreeClubAliasOrSasthitalaAgrani(clientClubNameRef.current) ? 'Free' : 'Due');
       setSelectedEvents([]);
       setKeypadInput('');
       setEnrollStep(0);
+      setIsDirectEventSelection(false);
 
       // Auto-focus back to candidate name for rapid next entry
       setTimeout(() => {
@@ -1731,11 +1844,13 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                           disabled={isClientEchoOff}
                           value={clientClubName}
                           onChange={(e) => handleClientClubChange(e.target.value)}
+                          onBlur={() => commitNormalizedClientClubName()}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
+                              const latestClub = commitNormalizedClientClubName();
                               if (
-                                clientClubName.trim().length > 0 &&
+                                latestClub.trim().length > 0 &&
                                 clientClubMobile.trim().length === 10 &&
                                 !/^[0-5]/.test(clientClubMobile.trim())
                               ) {
@@ -1898,6 +2013,7 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
             type="button"
             id="btn-toggle-client-enroll-section"
             onClick={() => {
+              commitNormalizedClientClubName();
               if (!validateClientClubMobileForLeave()) {
                 return;
               }
@@ -1989,13 +2105,20 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                   } else if (enrollStep === 1) {
                     if (!isStep1ComboValid) return;
                     setIsDirectEventSelection(false);
-                    advanceEnrollStep(2);
+                    advanceEnrollStep(2, 1);
                   }
                 };
 
                 const handlePrevStep = () => {
                   if (enrollStep === 2) {
-                    setEnrollStep(1);
+                    const returnStep = step2ReturnStepRef.current;
+                    setEnrollStep(returnStep);
+                    if (returnStep === 0) {
+                      setTimeout(() => {
+                        const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+                        candNameInput?.focus();
+                      }, 60);
+                    }
                   } else if (enrollStep === 1) {
                     setEnrollStep(0);
                     setTimeout(() => {
@@ -2010,31 +2133,71 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
 
                     {/* STEP 0: Moderate Zoom-In Fade ONLY Candidate Name box, label & serial number */}
                     {enrollStep === 0 && (
-                      <div key="client-step-0" className="animate-zoom-in-fade pt-0.5">
-                        <div className="flex items-center justify-between mb-1">
-                          <label htmlFor="candidate-name" className="block text-xs font-bold text-slate-100">
-                            প্রতিযোগীর নাম (ইংরাজীতে) <span className="text-amber-400">*</span>
-                          </label>
-                          <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2 py-0 rounded-md border border-amber-400/40 leading-tight">
-                            #{candidateToEdit ? candidateToEdit.chestNo : clientProvisionalChestNo}
-                          </span>
-                        </div>
-                        <input
-                          id="candidate-name"
-                          type="text"
-                          required
-                          value={name}
-                          onChange={(e) => setName(e.target.value.replace(/[^A-Za-z ]/g, ''))}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              if (name.trim()) {
-                                advanceEnrollStep(1);
+                      <div key="client-step-0" className="animate-zoom-in-fade pt-0.5 space-y-1.5">
+                        <div>
+                          <div className="flex items-center justify-between mb-1">
+                            <label htmlFor="candidate-name" className="block text-xs font-bold text-slate-100">
+                              প্রতিযোগীর নাম (ইংরাজীতে) <span className="text-amber-400">*</span>
+                            </label>
+                            <span className="text-[11px] font-mono font-bold text-amber-400 bg-[#001736] px-2 py-0 rounded-md border border-amber-400/40 leading-tight">
+                              #{candidateToEdit ? candidateToEdit.chestNo : clientProvisionalChestNo}
+                            </span>
+                          </div>
+                          <input
+                            id="candidate-name"
+                            type="text"
+                            required
+                            value={name}
+                            onChange={(e) => setName(e.target.value.replace(/[^A-Za-z ]/g, ''))}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                if (name.trim()) {
+                                  advanceEnrollStep(1);
+                                }
                               }
-                            }
-                          }}
-                          className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
-                        />
+                            }}
+                            className="w-full px-3.5 py-2 rounded-xl bg-[#001736] border border-amber-400/70 text-white text-xs sm:text-sm font-semibold uppercase focus:outline-hidden focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition-all shadow-inner"
+                          />
+                        </div>
+
+                        {/* Duplicate unbold transparent centered "Skip to events->" link */}
+                        <div className="w-full flex justify-center pt-0.5">
+                          <button
+                            type="button"
+                            id="btn-skip-to-events-step0"
+                            aria-disabled={!hasCandidateName}
+                            onClick={() => {
+                              if (!name.trim()) {
+                                if (name.length > 0) {
+                                  setName('');
+                                }
+                                setFeedbackMsg({
+                                  type: 'error',
+                                  text: 'Please enter candidate name before skipping to events.',
+                                });
+                                setTimeout(() => {
+                                  const candNameInput = document.getElementById('candidate-name') as HTMLInputElement | null;
+                                  candNameInput?.focus();
+                                }, 20);
+                                return;
+                              }
+                              setHeight('');
+                              setGender('');
+                              setSelectedEvents([]);
+                              setKeypadInput('');
+                              setIsDirectEventSelection(true);
+                              advanceEnrollStep(2, 0);
+                            }}
+                            className={`bg-transparent hover:bg-transparent px-3 py-0.5 text-xs font-normal underline-offset-4 tracking-wide transition-colors ${
+                              hasCandidateName
+                                ? 'text-amber-300 hover:text-amber-200 hover:underline cursor-pointer animate-skip-events-blink'
+                                : 'text-amber-300/45 cursor-not-allowed'
+                            }`}
+                          >
+                            Skip to events-&gt;
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -2132,9 +2295,9 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                               setSelectedEvents([]);
                               setKeypadInput('');
                               setIsDirectEventSelection(true);
-                              advanceEnrollStep(2);
+                              advanceEnrollStep(2, 1);
                             }}
-                            className="bg-transparent hover:bg-transparent px-3 py-0.5 text-xs font-normal text-amber-300 hover:text-amber-200 underline-offset-4 hover:underline tracking-wide transition-colors cursor-pointer"
+                            className="bg-transparent hover:bg-transparent px-3 py-0.5 text-xs font-normal text-amber-300 hover:text-amber-200 underline-offset-4 hover:underline tracking-wide transition-colors cursor-pointer animate-skip-events-blink"
                           >
                             Skip to events-&gt;
                           </button>
@@ -2333,6 +2496,9 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
                               >
                                 <option value="Due">Due</option>
                                 <option value="Paid">Paid</option>
+                                {(isFreeClubAliasOrSasthitalaAgrani(clientClubName) || feeStatus === 'Free') && (
+                                  <option value="Free">Free</option>
+                                )}
                               </select>
                               <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-slate-300">
                                 <svg className="w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current" viewBox="0 0 20 20">
@@ -3031,22 +3197,32 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
               </span>
             </button>
 
-            <button
-              type="button"
-              id="btn-submit-enroll"
-              onClick={(e) => handleSubmit(e)}
-              disabled={(settings?.clientResponseEnabled === false) || isSubmitting || selectedEvents.length === 0 || !name.trim()}
-              className={`col-span-4 py-2.5 px-2 rounded-xl border border-black active:scale-98 active:translate-y-[1px] disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
-                settings?.clientResponseEnabled === false
-                  ? 'opacity-40 cursor-not-allowed bg-slate-700 text-slate-400'
-                  : !isSubmitting && selectedEvents.length > 0 && name.trim()
-                  ? 'relative z-10 bg-[#facc15] hover:bg-[#eab308] animate-enroll-blink cursor-pointer'
-                  : 'bg-[#facc15]'
-              }`}
-            >
-              <UserPlus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-              <span className="truncate">{candidateToEdit ? 'Update' : '+ Enroll'}</span>
-            </button>
+            <div className="relative col-span-4 flex">
+              <button
+                type="button"
+                id="btn-submit-enroll"
+                onClick={(e) => handleSubmit(e)}
+                disabled={(settings?.clientResponseEnabled === false) || isSubmitting || selectedEvents.length === 0 || !name.trim()}
+                className={`w-full py-2.5 px-2 rounded-xl border border-black active:scale-98 active:translate-y-[1px] disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs flex items-center justify-center gap-1 shadow-[0_3px_7px_rgba(15,23,42,0.28),0_1px_2px_rgba(15,23,42,0.18)] transition-all truncate ${
+                  settings?.clientResponseEnabled === false
+                    ? 'opacity-40 cursor-not-allowed bg-slate-700 text-slate-400'
+                    : !isSubmitting && selectedEvents.length > 0 && name.trim()
+                    ? 'relative z-10 bg-[#facc15] hover:bg-[#eab308] animate-enroll-blink cursor-pointer'
+                    : 'bg-[#facc15]'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                <span className="truncate">{candidateToEdit ? 'Update' : '+ Enroll'}</span>
+              </button>
+              {settings?.clientResponseEnabled !== false && !isSubmitting && selectedEvents.length > 0 && Boolean(name.trim()) && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-2.5 right-1 z-20 animate-enroll-tap-hand"
+                >
+                  <Pointer className="w-5 h-5 text-slate-950 fill-white stroke-[2.2] drop-shadow-[0_2px_4px_rgba(0,0,0,0.45)]" />
+                </span>
+              )}
+            </div>
 
             <button
               type="button"
@@ -3065,6 +3241,8 @@ export const CandidateEnroll: React.FC<CandidateEnrollProps> = ({
               </span>
             </button>
           </div>
+
+          <ClientEnrollOrganogram />
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { Candidate, SportEvent, EventHeat, EventResult, SportsMeetSettings, Club } from '../types';
+import { isBroadJumpEventName } from '../utils/eventNameAliases';
 
 export interface ExcelExportData {
   candidates: Candidate[];
@@ -1009,7 +1010,7 @@ export function parseAthletesDataFromExcel(
       const evtObj = eventsMap.get(evtNo);
       const evtName = evtObj?.Evt_Name || `Event #${evtNo}`;
       const requiresHit = evtObj ? evtObj.requiredHit !== false : true;
-      const isBroadJump = evtName.toUpperCase().includes('BROAD JUMP');
+      const isBroadJump = isBroadJumpEventName(evtName);
 
       const rowsForEvt = (allocsByEvent.get(evtNo) || [])
         .filter((r) => candidateByChest.has(r.chestNo))

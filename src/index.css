@@ -460,3 +460,32 @@ img[alt*="Logo" i] {
   animation: step-slide-from-right 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes enroll-tap-hand-fade {
+  0%, 100% {
+    opacity: 0;
+    transform: translateY(3px) rotate(-12deg) scale(0.92);
+  }
+  35%, 65% {
+    opacity: 1;
+    transform: translateY(0) rotate(-12deg) scale(1);
+  }
+}
+
+.animate-enroll-tap-hand {
+  animation: enroll-tap-hand-fade 2.2s ease-in-out infinite;
+}
+
+@keyframes skip-events-blink {
+  0%, 100% {
+    opacity: 1;
+    filter: brightness(1.08);
+  }
+  50% {
+    opacity: 0.28;
+    filter: brightness(0.92);
+  }
+}
+
+.animate-skip-events-blink {
+  animation: skip-events-blink 1.15s ease-in-out infinite;
+}

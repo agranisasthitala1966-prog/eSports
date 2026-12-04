@@ -52,6 +52,7 @@ import {
   hasWarnedFirstPrint,
   markFirstPrintWarned,
 } from '../utils/qualificationRules';
+import { isBroadJumpEventName, findBroadJumpPreviousRecord } from '../utils/eventNameAliases';
 
 function formatA4ClubTimestamp(date: Date = new Date()): string {
   const d = String(date.getDate()).padStart(2, '0');
@@ -1761,7 +1762,7 @@ export const Reports: React.FC<ReportsProps> = ({
             .filter(f => (f.position || 0) > 0)
             .sort((a, b) => (a.position || 0) - (b.position || 0));
 
-          const isBroadJump = (evt.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+          const isBroadJump = isBroadJumpEventName(evt.Evt_Name);
 
           return (
             <div 
@@ -1829,7 +1830,7 @@ export const Reports: React.FC<ReportsProps> = ({
               </div>
 
               {isBroadJump && (() => {
-                const prevRecord = settings.broadJumpPreviousRecords?.[Number(evt.Evt_No)] ||
+                const prevRecord = findBroadJumpPreviousRecord(evt, settings.broadJumpPreviousRecords) ||
                   (res?.highestRecord?.previousRecordValue ? {
                     recordValue: res.highestRecord.previousRecordValue,
                     recordHolderName: res.highestRecord.previousRecordHolder || 'Record Holder',
@@ -2612,7 +2613,7 @@ export const Reports: React.FC<ReportsProps> = ({
               .sort((a, b) => (a.position || 0) - (b.position || 0));
 
             const cleanHeight = formatHeightClean(evt.Height);
-            const isBroadJump = (evt.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+            const isBroadJump = isBroadJumpEventName(evt.Evt_Name);
 
             return (
               <div key={evt.Evt_No} className="avoid-break">

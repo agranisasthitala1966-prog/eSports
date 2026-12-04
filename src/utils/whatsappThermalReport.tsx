@@ -1,4 +1,5 @@
 import React from 'react';
+import { isBroadJumpEventName } from './eventNameAliases';
 
 /**
  * Clean Official WhatsApp Vector Icon Component
@@ -163,7 +164,7 @@ export const generateRankListWhatsAppText = (
   const evtTitle = formatEventTitle(event);
   const divider = '--------------------------------';
   const time = getTimestamp();
-  const isBroadJump = (event.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+  const isBroadJump = isBroadJumpEventName(event.Evt_Name);
 
   const lines: string[] = [];
   lines.push(`(Event: ${event.Evt_No} Rank)`);

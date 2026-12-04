@@ -41,6 +41,7 @@ import {
   shareThermalHtmlBlob,
 } from '../utils/whatsappThermalReport';
 import { isExcludedClubForRanking } from '../utils/clubRankingFilter';
+import { isBroadJumpEventName, findBroadJumpPreviousRecord } from '../utils/eventNameAliases';
 
 // Helper to parse jump measurement strings like "16`-02``", "16'-02\"", "14' 5\"", "14 ft 5 in", "4.45m", "16.5" into numeric inches for accurate comparison
 export function parseJumpToInches(val?: string | null): number {
@@ -225,19 +226,19 @@ export const RankingList: React.FC<RankingListProps> = ({
     return [];
   }, [currentResult, cancelledChestSet]);
 
-  // Broad Jump detection
+  // Broad Jump / Long Jump / লং জাম্প detection
   const isBroadJump = useMemo(() => {
-    return (currentEvent?.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+    return isBroadJumpEventName(currentEvent?.Evt_Name);
   }, [currentEvent]);
 
   // Jump records map: chestNo -> string (e.g. "14' 8\"" or "4.52m")
   const [jumpRecords, setJumpRecords] = useState<Record<number, string>>({});
 
-  // Previous year's record for this Broad Jump event from settings
+  // Previous year's record for this Broad Jump / Long Jump event from settings
   const previousRecord = useMemo(() => {
-    if (!isBroadJump) return null;
-    return settings.broadJumpPreviousRecords?.[selectedEvtNo] || null;
-  }, [isBroadJump, settings, selectedEvtNo]);
+    if (!isBroadJump || !currentEvent) return null;
+    return findBroadJumpPreviousRecord(currentEvent, settings.broadJumpPreviousRecords);
+  }, [isBroadJump, currentEvent, settings.broadJumpPreviousRecords]);
 
   // Rankings state map: position (1, 2, 3, 4, 5, 6) -> chestNo | null
   const [rankedMap, setRankedMap] = useState<Record<number, number | null>>({
@@ -645,9 +646,9 @@ export const RankingList: React.FC<RankingListProps> = ({
           return f;
         });
 
-        // Broad Jump highest record recalculation
+        // Broad Jump / Long Jump highest record recalculation
         const evtObj = events.find((e) => Number(e.Evt_No) === Number(res.eventNo));
-        const isEvtBroadJump = (evtObj?.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+        const isEvtBroadJump = isBroadJumpEventName(evtObj?.Evt_Name);
         let newHighestRecord = res.highestRecord;
 
         if (isEvtBroadJump && res.highestRecord?.chestNo === chestNo) {
@@ -668,7 +669,10 @@ export const RankingList: React.FC<RankingListProps> = ({
           }
 
           if (bestF && maxInches > 0) {
-            const prevRec = settings.broadJumpPreviousRecords?.[res.eventNo];
+            const prevRec = findBroadJumpPreviousRecord(
+              evtObj || { Evt_No: res.eventNo, Evt_Name: 'BROAD JUMP' },
+              settings.broadJumpPreviousRecords
+            );
             const prevInches = prevRec ? parseJumpToInches(prevRec.recordValue) : 0;
             const isBroken = prevInches > 0 ? maxInches > prevInches : maxInches > 0;
             newHighestRecord = {
@@ -884,11 +888,11 @@ export const RankingList: React.FC<RankingListProps> = ({
       return;
     }
 
-    // Enforce: Broad Jump mandatory field & descending order (1st > 2nd > 3rd > ...)
+    // Enforce: Broad Jump / Long Jump mandatory field & descending order (1st > 2nd > 3rd > ...)
     if (isBroadJump && !jumpOrderValidation.isValid) {
       setSaveError(
         jumpOrderValidation.summaryError ||
-          'Broad Jump validation failed: Jump measurement is mandatory for all ranked candidates and must decrease by rank (1st > 2nd > 3rd...).'
+          'Jump validation failed: Jump measurement is mandatory for all ranked candidates and must decrease by rank (1st > 2nd > 3rd...).'
       );
       return;
     }
@@ -1228,7 +1232,7 @@ export const RankingList: React.FC<RankingListProps> = ({
             .filter((f) => (f.position || 0) > 0)
             .sort((a, b) => (a.position || 0) - (b.position || 0));
 
-          const isBroadJump = (evt.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+          const isBroadJump = isBroadJumpEventName(evt.Evt_Name);
 
           return (
             <div key={evt.Evt_No} className="avoid-break pt-4 pb-2 border-b border-dashed border-black last:border-b-0 text-black leading-tight">
@@ -1297,9 +1301,9 @@ export const RankingList: React.FC<RankingListProps> = ({
                 )}
               </div>
 
-              {/* Broad Jump Record Callout for Thermal Print */}
+              {/* Broad Jump / Long Jump Record Callout for Thermal Print */}
               {isBroadJump && (() => {
-                const prevRecord = settings.broadJumpPreviousRecords?.[Number(evt.Evt_No)] ||
+                const prevRecord = findBroadJumpPreviousRecord(evt, settings.broadJumpPreviousRecords) ||
                   (evtRes?.highestRecord?.previousRecordValue ? {
                     recordValue: evtRes.highestRecord.previousRecordValue,
                     recordHolderName: evtRes.highestRecord.previousRecordHolder || 'Record Holder',
@@ -2020,7 +2024,7 @@ export const RankingList: React.FC<RankingListProps> = ({
                     <Award className="w-5 h-5 text-amber-600 shrink-0" />
                     <div>
                       <h4 className="font-black text-xs sm:text-sm text-amber-950 uppercase tracking-wide">
-                        Broad Jump Official Record Comparison
+                        {currentEvent?.Evt_Name || 'Broad Jump'} Official Record Comparison
                       </h4>
                       <p className="text-[11px] text-amber-800 font-semibold">
                         Track individual athlete jump records &amp; compare against previous year meet benchmark.
@@ -2541,7 +2545,7 @@ export const RankingList: React.FC<RankingListProps> = ({
                         .sort((a, b) => (a.position || 0) - (b.position || 0));
 
                       const cleanHeight = evt.Height ? (evt.Height.toUpperCase() === 'ALL' ? 'ALL' : evt.Height.replace(/[`']/g, "'").replace(/''|``|"/g, '"')) : 'ALL';
-                      const isBroadJump = (evt.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+                      const isBroadJump = isBroadJumpEventName(evt.Evt_Name);
 
                       return (
                         <div 

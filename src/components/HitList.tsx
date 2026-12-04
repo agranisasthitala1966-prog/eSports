@@ -46,6 +46,7 @@ import {
   hasWarnedFirstPrint,
   markFirstPrintWarned,
 } from '../utils/qualificationRules';
+import { isBroadJumpEventName, findBroadJumpPreviousRecord } from '../utils/eventNameAliases';
 
 interface HitListProps {
   events: SportEvent[];
@@ -2318,7 +2319,7 @@ export const HitList: React.FC<HitListProps> = ({
                   <div className="w-full border-b border-dashed border-black my-1"></div>
 
                   {(() => {
-                    const isBroadJump = (currentEvent?.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+                    const isBroadJump = isBroadJumpEventName(currentEvent?.Evt_Name);
                     return (
                       <>
                         {/* Table Column Headers */}
@@ -2371,7 +2372,7 @@ export const HitList: React.FC<HitListProps> = ({
                         </div>
 
                         {isBroadJump && (() => {
-                          const prevRecord = settings.broadJumpPreviousRecords?.[Number(currentEvent?.Evt_No)] ||
+                          const prevRecord = findBroadJumpPreviousRecord(currentEvent, settings.broadJumpPreviousRecords) ||
                             (currentResult?.highestRecord?.previousRecordValue ? {
                               recordValue: currentResult.highestRecord.previousRecordValue,
                               recordHolderName: currentResult.highestRecord.previousRecordHolder || 'Record Holder',
@@ -2461,7 +2462,7 @@ export const HitList: React.FC<HitListProps> = ({
 
                     {/* Rankings Table: Matches HitListA4Reports.jpg with minimum chest no width & chest no in bold */}
                     {(() => {
-                      const isBroadJump = (currentEvent?.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+                      const isBroadJump = isBroadJumpEventName(currentEvent?.Evt_Name);
                       const getRankPosLabel = (pos?: number, fallbackIdx?: number) => {
                         const p = (pos && pos > 0) ? pos : ((fallbackIdx !== undefined) ? fallbackIdx + 1 : 1);
                         const j = p % 10, k = p % 100;
@@ -2572,11 +2573,11 @@ export const HitList: React.FC<HitListProps> = ({
                       );
                     })()}
 
-                    {/* Broad Jump Record Callout */}
-                    {currentEvent?.Evt_Name?.toUpperCase().includes('BROAD JUMP') && currentResult?.highestRecord && (
+                    {/* Broad Jump / Long Jump Record Callout */}
+                    {isBroadJumpEventName(currentEvent?.Evt_Name) && currentResult?.highestRecord && (
                       <div className="mt-2.5 p-2 border-2 border-black bg-white text-xs font-bold text-black uppercase flex items-center justify-between avoid-break">
                         <div>
-                          <span className="font-bold">★ MEET BROAD JUMP RECORD: {currentResult.highestRecord.recordValue} by {currentResult.highestRecord.candidateName} (#{currentResult.highestRecord.chestNo}{currentResult.highestRecord.club ? `, ${currentResult.highestRecord.club}` : ''})</span>
+                          <span className="font-bold">★ MEET {(currentEvent?.Evt_Name || 'BROAD JUMP').toUpperCase()} RECORD: {currentResult.highestRecord.recordValue} by {currentResult.highestRecord.candidateName} (#{currentResult.highestRecord.chestNo}{currentResult.highestRecord.club ? `, ${currentResult.highestRecord.club}` : ''})</span>
                         </div>
                         <span>{currentResult.highestRecord.isRecordBroken ? '🏆 RECORD BROKEN' : 'RECORD STANDS'}</span>
                       </div>
@@ -2675,7 +2676,7 @@ export const HitList: React.FC<HitListProps> = ({
             <div className="w-full border-b border-dashed border-black my-1"></div>
             {printModalType === 'results' ? (
               (() => {
-                const isBroadJump = (currentEvent.Evt_Name || '').toUpperCase().includes('BROAD JUMP');
+                const isBroadJump = isBroadJumpEventName(currentEvent.Evt_Name);
                 return (
                   <>
                     <div className="flex items-center font-normal text-black uppercase pt-1">
@@ -2721,7 +2722,7 @@ export const HitList: React.FC<HitListProps> = ({
                     </div>
 
                     {isBroadJump && (() => {
-                      const prevRecord = settings.broadJumpPreviousRecords?.[Number(currentEvent?.Evt_No)] ||
+                      const prevRecord = findBroadJumpPreviousRecord(currentEvent, settings.broadJumpPreviousRecords) ||
                         (currentResult?.highestRecord?.previousRecordValue ? {
                           recordValue: currentResult.highestRecord.previousRecordValue,
                           recordHolderName: currentResult.highestRecord.previousRecordHolder || 'Record Holder',

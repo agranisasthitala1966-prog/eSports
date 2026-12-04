@@ -9,6 +9,7 @@
 
 import { ThermalPrintSettings, getThermalSettings } from './thermalSettings';
 import { imageToEscPosRaster, imageWithTextToEscPosRaster, receiptDomToEscPosRaster } from './thermalLogo';
+import { isBroadJumpEventName } from './eventNameAliases';
 
 // Known Bluetooth Thermal Printer GATT Service UUIDs
 const KNOWN_THERMAL_SERVICES = [
@@ -894,7 +895,7 @@ export async function buildEscPosFromReceiptElement(
     }
     encoder.dashedLine();
 
-    const isBroadJump = receiptText.toUpperCase().includes('BROAD JUMP');
+    const isBroadJump = isBroadJumpEventName(receiptText);
     encoder.setAlign('left');
     encoder.setBold(false);
     if (isBroadJump) {

@@ -36,6 +36,7 @@ import {
   parseDatabaseBackupFromExcel,
   parseAthletesDataFromExcel
 } from '../services/excelExport';
+import { isBroadJumpEventName } from '../utils/eventNameAliases';
 
 interface DbExplorerProps {
   data: {
@@ -1209,28 +1210,47 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {[6, 8, 12, 14].map((evtNo) => {
-                          const rec = settingsForm.broadJumpPreviousRecords?.[evtNo] || {
-                            eventNo: evtNo,
-                            eventName: 'BROAD JUMP',
-                            gender: evtNo === 6 || evtNo === 8 ? 'BOYS' : 'GIRLS',
-                            height: evtNo === 6 || evtNo === 12 ? "4'-6\"" : "4'-10\"",
-                            recordHolderName: '',
-                            recordHolderClub: '',
-                            recordYear: '2025',
-                            recordValue: `14' 5"`,
-                          };
+                        {(() => {
+                          const dynamicJumpEvts = (data.events || [])
+                            .filter((ev) => isBroadJumpEventName(ev.Evt_Name))
+                            .sort((a, b) => (Number(a.Evt_No) || 0) - (Number(b.Evt_No) || 0));
+                          const jumpEvtList = dynamicJumpEvts.length > 0
+                            ? dynamicJumpEvts.map((ev) => ({
+                                evtNo: Number(ev.Evt_No),
+                                evtName: ev.Evt_Name || 'BROAD JUMP',
+                                gender: ev.Gender || 'BOYS',
+                                height: ev.Height || "4'-6\"",
+                              }))
+                            : [6, 8, 12, 14].map((evtNo) => ({
+                                evtNo,
+                                evtName: 'BROAD JUMP',
+                                gender: evtNo === 6 || evtNo === 8 ? 'BOYS' : 'GIRLS',
+                                height: evtNo === 6 || evtNo === 12 ? "4'-6\"" : "4'-10\"",
+                              }));
 
-                          return (
-                            <div key={evtNo} className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-                              <div className="flex items-center justify-between">
-                                <span className="font-bold text-xs text-amber-950">
-                                  Event #{evtNo}: BROAD JUMP ({rec.gender} • {rec.height})
-                                </span>
-                                <span className="text-[10px] font-mono font-bold text-amber-800 bg-amber-200/80 px-2 py-0.5 rounded">
-                                  Benchmark
-                                </span>
-                              </div>
+                          return jumpEvtList.map((evtMeta) => {
+                            const evtNo = evtMeta.evtNo;
+                            const rec = settingsForm.broadJumpPreviousRecords?.[evtNo] || {
+                              eventNo: evtNo,
+                              eventName: evtMeta.evtName,
+                              gender: evtMeta.gender,
+                              height: evtMeta.height,
+                              recordHolderName: '',
+                              recordHolderClub: '',
+                              recordYear: '2025',
+                              recordValue: `14' 5"`,
+                            };
+
+                            return (
+                              <div key={evtNo} className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="font-bold text-xs text-amber-950">
+                                    Event #{evtNo}: {evtMeta.evtName} ({rec.gender} • {rec.height})
+                                  </span>
+                                  <span className="text-[10px] font-mono font-bold text-amber-800 bg-amber-200/80 px-2 py-0.5 rounded">
+                                    Benchmark
+                                  </span>
+                                </div>
                               <div className="grid grid-cols-2 gap-2 text-xs">
                                 <div>
                                   <span className="text-[10px] text-slate-500 font-semibold block">Record Value</span>
@@ -1286,9 +1306,10 @@ export const DbExplorer: React.FC<DbExplorerProps> = ({
                                   />
                                 </div>
                               </div>
-                            </div>
-                          );
-                        })}
+                              </div>
+                            );
+                          });
+                        })()}
                       </div>
                     </div>
 

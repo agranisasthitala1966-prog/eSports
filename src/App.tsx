@@ -1001,18 +1001,14 @@ export default function App() {
   // Suggested next chest or record number
   const suggestedChestNo = useMemo(() => {
     if (mode === 'client') {
-      const clientClubName = (localStorage.getItem('esports_client_club_name') || sessionStorage.getItem('esports_client_club_name') || '').trim().toUpperCase() || 'SELF';
-      const pool = candidates.filter(c => (c.club || 'SELF').trim().toUpperCase() === clientClubName);
-      const used = new Set<number>();
-      pool.forEach(c => {
-        const num = Number(c.localRecordNo || c.chestNo);
-        if (num && num > 0 && num < 100) used.add(num);
+      let maxSerial = 0;
+      candidates.forEach(c => {
+        const rec = Number(c.localRecordNo);
+        if (rec && rec > 0 && rec > maxSerial) maxSerial = rec;
+        const ch = Number(c.chestNo);
+        if (ch && ch > 0 && ch < 100 && ch > maxSerial) maxSerial = ch;
       });
-      let nextNum = 1;
-      while (used.has(nextNum)) {
-        nextNum++;
-      }
-      return nextNum;
+      return maxSerial > 0 ? maxSerial + 1 : 1;
     }
     const startingChest = settings.autoChestStart || 101;
     if (candidates.length === 0) return startingChest;
